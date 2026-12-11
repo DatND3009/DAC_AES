@@ -1,3 +1,5 @@
 name: sac
-algorithm: sac
-use_aes: false
+agent:
+  _target_: dac_aes.agents.SAC
+  config: ${training}
+  policy_frequency: 2

@@ -5,19 +5,32 @@ import sys
 import gymnasium
 import numpy as np
 import torch
+from hydra.utils import instantiate
 from omegaconf import OmegaConf
 
-from .agents import DAC, SAC
-from .maze import DacHalfMaze
 from .replay import ReplayBuffer
+from .tracking import log_metrics, start_run, upload_and_prune
 
 
-def train(cfg, output):
+def train(cfg, output, run_id=None):
+    if output.exists():
+        raise FileExistsError(f"Run directory already exists: {output}")
+    with start_run(cfg, run_id) as run:
+        if run is not None:
+            run.define_metric("env_step")
+            for prefix in ("train", "exploration", "aes"):
+                run.define_metric(f"{prefix}/*", step_metric="env_step")
+        train_maze(cfg, output, run)
+        if run is not None:
+            upload_and_prune(run, output, cfg.wandb)
+
+
+def train_maze(cfg, output, run):
     tr = cfg.training
-    if min(tr.total_steps, tr.buffer_size, tr.batch_size, tr.log_every, tr.policy_frequency) < 1:
+    if min(tr.total_steps, tr.buffer_size, tr.batch_size, tr.log_every) < 1:
         raise ValueError("Training steps, buffer, batch size and frequencies must be positive")
-    if not 0 < tr.mix_weight < 1 or tr.dac_temperature <= 0 or tr.learning_starts < 0:
-        raise ValueError("Invalid mixture weight, temperature or learning start")
+    if tr.learning_starts < 0:
+        raise ValueError("learning_starts must be nonnegative")
     random.seed(cfg.seed)
     np.random.seed(cfg.seed)
     torch.manual_seed(cfg.seed)
@@ -26,18 +39,19 @@ def train(cfg, output):
     if device.type == "cpu":
         torch.set_num_threads(tr.cpu_threads)
 
-    env = DacHalfMaze(door_drift=cfg.drift.enabled, **cfg.env)
+    env = instantiate(cfg.env, door_drift=cfg.drift.enabled)
     state, _ = env.reset(seed=cfg.seed)
     env.action_space.seed(cfg.seed)
     size = env.observation_space.high
-    agent_cls = {"sac": SAC, "dac": DAC}[cfg.variant.algorithm]
-    agent = agent_cls(tr, cfg.aes if cfg.variant.use_aes else None, device)
+    agent = instantiate(cfg.variant.agent, device=device)
     replay = ReplayBuffer(tr.buffer_size, cfg.seed, device)
 
     output.mkdir(parents=True, exist_ok=False)
     metadata = {"config": OmegaConf.to_container(cfg, resolve=True), "device": str(device),
                 "python": sys.version.split()[0], "gymnasium": gymnasium.__version__,
                 "torch": torch.__version__, "numpy": np.__version__}
+    if run is not None:
+        metadata["wandb_run_id"] = run.id
     (output / "run.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     print(f"{cfg.drift.name}/{cfg.variant.name}, seed={cfg.seed}, device={device}", flush=True)
 
@@ -74,6 +88,8 @@ def train(cfg, output):
                        "first_crossing_steps": first_crossing[phase], **agent.metrics()}
                 log.write(json.dumps(row, allow_nan=False) + "\n")
                 log.flush()
+                if run is not None:
+                    log_metrics(run, row)
                 print(f"step={step} door={row['door']} cells={row['visited_cells']} "
                       f"temperature={row['temperature']:.5g}", flush=True)
             if step in snapshots:

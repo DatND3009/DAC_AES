@@ -1,3 +1,7 @@
+defaults:
+  - dac
+  - _self_
+
 name: dac_aes
-algorithm: dac
-use_aes: true
+agent:
+  scheduler: ${aes}

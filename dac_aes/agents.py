@@ -4,7 +4,6 @@ import math
 import torch
 from torch.nn import functional as F
 
-from .aes import AESConfig, AESScheduler
 from .networks import ActionValue, Actor, mlp
 
 
@@ -21,14 +20,14 @@ def soft_update(online, target, tau):
 
 
 class ActorCritic:
-    def __init__(self, config, aes_config, device):
+    def __init__(self, config, device, scheduler):
         self.device, self.config = device, config
         self.actor = Actor(config.hidden_dim).to(device)
         self.q1 = ActionValue(config.hidden_dim).to(device)
         self.q2 = ActionValue(config.hidden_dim).to(device)
         self.actor_opt = torch.optim.Adam(self.actor.parameters(), lr=config.policy_lr)
         self.q_opt = torch.optim.Adam([*self.q1.parameters(), *self.q2.parameters()], lr=config.q_lr)
-        self.aes = AESScheduler(AESConfig(**aes_config)) if aes_config is not None else None
+        self.aes = scheduler
 
     @torch.no_grad()
     def action(self, state):
@@ -49,8 +48,11 @@ class ActorCritic:
 
 
 class SAC(ActorCritic):
-    def __init__(self, config, aes_config, device):
-        super().__init__(config, aes_config, device)
+    def __init__(self, config, device, policy_frequency, scheduler=None):
+        if policy_frequency < 1:
+            raise ValueError("policy_frequency must be positive")
+        super().__init__(config, device, scheduler)
+        self.policy_frequency = policy_frequency
         self.q1_target = copy.deepcopy(self.q1).requires_grad_(False)
         self.q2_target = copy.deepcopy(self.q2).requires_grad_(False)
         self.temperature = self.aes.value if self.aes is not None else 1.0
@@ -74,15 +76,16 @@ class SAC(ActorCritic):
         self.losses["critic_loss"] = self.critic_update(q1, q2, target)
 
         # Match the delayed actor schedule in the AES release.
-        if step % self.config.policy_frequency == 0:
+        if step % self.policy_frequency == 0:
             self.q1.requires_grad_(False)
             self.q2.requires_grad_(False)
-            for _ in range(self.config.policy_frequency):
+            for _ in range(self.policy_frequency):
                 new_action, log_pi = self.actor.sample(state)
                 q = torch.minimum(self.q1(state, new_action), self.q2(state, new_action))
                 actor_loss = (self.temperature * log_pi - q).mean()
                 optimize(self.actor_opt, actor_loss)
                 self.losses["actor_loss"] = actor_loss.detach()
+                self.losses["policy_entropy"] = -log_pi.detach().mean()
                 if self.aes is None:
                     with torch.no_grad():
                         _, log_pi = self.actor.sample(state)
@@ -97,10 +100,12 @@ class SAC(ActorCritic):
 
 
 class DAC(ActorCritic):
-    def __init__(self, config, aes_config, device):
-        super().__init__(config, aes_config, device)
-        self.rho = config.mix_weight
-        self.temperature = self.aes.value if self.aes is not None else config.dac_temperature
+    def __init__(self, config, device, mix_weight, temperature, scheduler=None):
+        if not 0 < mix_weight < 1 or temperature <= 0:
+            raise ValueError("Invalid DAC mixture weight or temperature")
+        super().__init__(config, device, scheduler)
+        self.rho = mix_weight
+        self.temperature = self.aes.value if self.aes is not None else temperature
         self.value = mlp(2, 1, config.hidden_dim).to(device)
         self.value_target = copy.deepcopy(self.value).requires_grad_(False)
         self.ratio = ActionValue(config.hidden_dim).to(device)
@@ -149,4 +154,5 @@ class DAC(ActorCritic):
         self.ratio.requires_grad_(True)
         soft_update(self.value, self.value_target, self.config.tau)
         self.losses.update(actor_loss=actor_loss.detach(), value_loss=value_loss.detach(),
-                           ratio_loss=ratio_loss.detach(), mixture_entropy=entropy.mean())
+                           ratio_loss=ratio_loss.detach(), mixture_entropy=entropy.mean(),
+                           policy_entropy=-log_pi.detach().mean())

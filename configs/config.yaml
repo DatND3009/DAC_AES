@@ -1,12 +1,14 @@
 defaults:
   - drift: steady
   - variant: sac
+  - wandb: forge
   - override hydra/job_logging: disabled
   - _self_
 
 seed: 42
 output_dir: results
 env:
+  _target_: dac_aes.maze.DacHalfMaze
   episode_length: 1000
   drift_steps: [100000, 200000]
 training:
@@ -19,19 +21,19 @@ training:
   tau: 0.005
   policy_lr: 0.0003
   q_lr: 0.0003
-  policy_frequency: 2
-  mix_weight: 0.5
-  dac_temperature: 1.0
   log_every: 1000
   heatmap_steps: [5000, 50000, 300000]
   cuda: true
   cpu_threads: 1
 aes:
-  q: 0.9
-  beta: 0.95
-  kappa: 1.0
-  lambda_min: 0.0001
-  lambda_max: 1.0
+  _target_: dac_aes.aes.AESScheduler
+  config:
+    _target_: dac_aes.aes.AESConfig
+    q: 0.9
+    beta: 0.95
+    kappa: 1.0
+    lambda_min: 0.0001
+    lambda_max: 1.0
 hydra:
   run:
     dir: .

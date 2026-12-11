@@ -1,3 +1,7 @@
+defaults:
+  - sac
+  - _self_
+
 name: sac_aes
-algorithm: sac
-use_aes: true
+agent:
+  scheduler: ${aes}

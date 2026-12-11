@@ -34,6 +34,35 @@ chế độ `-m`. Một thư mục kết quả đã tồn tại sẽ báo lỗi.
   dùng tọa độ môi trường. Hết thời gian episode vẫn bootstrap từ quan sát
   cuối trước khi reset. Tốc độ, ngân sách và seed có thể đổi bằng Hydra.
 
+## W&B
+
+Hydra gửi log vào [datndteam/DAC_AES](https://forge.coreweave.com/wandb/datndteam/DAC_AES)
+với group `maze`. Các lệnh Kaggle đặt ID `maze_01` đến `maze_08` bằng
+`wandb.run_id=...`. Run đơn không truyền ID thì dùng ID do W&B sinh.
+Với Hydra `-m`, ID được đánh số theo thứ tự job, từ `maze_01` mặc định.
+Dùng `wandb.run_prefix=maze_v2` cho một sweep mới.
+Một ID trùng sẽ nối lịch sử vào run W&B hiện có và dùng lại collection của run đó.
+
+Mỗi profile `configs/variant/*.yaml` khai báo model bằng `_target_`.
+Hai profile AES kế thừa profile gốc rồi gắn scheduler qua Hydra.
+Ví dụ, chỉnh hệ số trộn bằng `variant.agent.mix_weight=0.6` với DAC,
+hoặc chỉnh phân vị AES bằng `aes.config.q=0.95` với biến thể có AES.
+
+Trên Kaggle, thêm và cấp quyền cho secret `WANDB_API_KEY` trong notebook.
+Trên máy local, đặt biến môi trường cùng tên hoặc đăng nhập SDK W&B. Dùng
+`wandb.mode=disabled` để chạy chỉ với file local hoặc `wandb.mode=offline`
+để lưu log W&B vào máy.
+
+Các đường temperature, entropy ước lượng, loss, TD proxy AES và số ô
+đã ghé dùng `env_step` làm trục ngang. `policy_entropy` là trung bình
+minibatch của `-log π`. Hai biến thể DAC còn có `mixture_entropy`, theo
+ước lượng entropy DAC đã clip phần từ replay.
+
+Khi run kết thúc, collection `<run_id>-results` nhận artifact chứa
+metadata, đường độ phủ, histogram và actor. Ở chế độ online, code đợi
+upload xác nhận rồi xóa các version cũ hơn trong chính collection đó.
+Tài khoản cần quyền xóa version trong project.
+
 ## Kết quả
 
 Mỗi run ghi vào `results/<mode>/<variant>/seed_<seed>/`.
