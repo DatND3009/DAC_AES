@@ -1,7 +1,7 @@
 defaults:
   - drift: steady
   - variant: sac
-  - wandb: forge
+  - wandb_cfg: forge
   - override hydra/job_logging: disabled
   - _self_
 

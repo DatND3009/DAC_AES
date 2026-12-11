@@ -22,7 +22,7 @@ def train(cfg, output):
                 run.define_metric(f"{prefix}/*", step_metric="env_step")
         train_maze(cfg, output, run)
         if run is not None:
-            upload_and_prune(run, output, cfg.wandb)
+            upload_and_prune(run, output, cfg.wandb_cfg)
 
 
 def train_maze(cfg, output, run):

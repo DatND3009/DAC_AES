@@ -38,8 +38,8 @@ chế độ `-m`. Một thư mục kết quả đã tồn tại sẽ báo lỗi.
 
 Hydra gửi log vào [datndteam/DAC_AES](https://forge.coreweave.com/wandb/datndteam/DAC_AES)
 với group `maze`. Các lệnh Kaggle đặt ID `maze_01` đến `maze_08` bằng
-`wandb.run_id=...`. Run đơn không truyền ID thì dùng ID do W&B sinh.
-Với Hydra `-m`, để trống `wandb.run_id` để W&B sinh ID riêng cho từng job.
+`wandb_cfg.run_id=...`. Run đơn không truyền ID thì dùng ID do W&B sinh.
+Với Hydra `-m`, để trống `wandb_cfg.run_id` để W&B sinh ID riêng cho từng job.
 Một ID trùng sẽ nối lịch sử vào run W&B hiện có và dùng lại collection của run đó.
 
 Mỗi profile `configs/variant/*.yaml` khai báo model bằng `_target_`.
@@ -49,7 +49,7 @@ hoặc chỉnh phân vị AES bằng `aes.config.q=0.95` với biến thể có 
 
 Trên Kaggle, thêm và cấp quyền cho secret `WANDB_API_KEY` trong notebook.
 Trên máy local, đặt biến môi trường cùng tên hoặc đăng nhập SDK W&B. Dùng
-`wandb.mode=disabled` để chạy chỉ với file local hoặc `wandb.mode=offline`
+`wandb_cfg.mode=disabled` để chạy chỉ với file local hoặc `wandb_cfg.mode=offline`
 để lưu log W&B vào máy.
 
 Các đường temperature, entropy ước lượng, loss, TD proxy AES và số ô

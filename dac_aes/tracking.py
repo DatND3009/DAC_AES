@@ -7,7 +7,7 @@ ARTIFACT_TYPE = "maze-results"
 
 
 def start_run(cfg):
-    settings = cfg.wandb
+    settings = cfg.wandb_cfg
     if settings.mode == "disabled":
         return nullcontext()
 

@@ -12,8 +12,8 @@ from dac_aes.training import train
 def main(cfg: DictConfig):
     output = Path(to_absolute_path(cfg.output_dir)) / cfg.drift.name / cfg.variant.name / f"seed_{cfg.seed}"
     if (HydraConfig.get().job.get("num") is not None
-            and cfg.wandb.mode != "disabled" and cfg.wandb.run_id is not None):
-        raise ValueError("Leave wandb.run_id unset for multirun so W&B assigns a unique ID per job")
+            and cfg.wandb_cfg.mode != "disabled" and cfg.wandb_cfg.run_id is not None):
+        raise ValueError("Leave wandb_cfg.run_id unset for multirun so W&B assigns a unique ID per job")
     train(cfg, output)
 
 
