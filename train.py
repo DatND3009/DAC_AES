@@ -11,13 +11,10 @@ from dac_aes.training import train
 @hydra.main(version_base="1.3", config_path="configs", config_name="config")
 def main(cfg: DictConfig):
     output = Path(to_absolute_path(cfg.output_dir)) / cfg.drift.name / cfg.variant.name / f"seed_{cfg.seed}"
-    run_id = cfg.wandb.run_id
-    job_num = HydraConfig.get().job.get("num")
-    if job_num is not None and cfg.wandb.mode != "disabled":
-        if run_id is not None:
-            raise ValueError("Use wandb.run_prefix for a Hydra multirun")
-        run_id = f"{cfg.wandb.run_prefix}_{job_num + 1:02d}"
-    train(cfg, output, run_id)
+    if (HydraConfig.get().job.get("num") is not None
+            and cfg.wandb.mode != "disabled" and cfg.wandb.run_id is not None):
+        raise ValueError("Leave wandb.run_id unset for multirun so W&B assigns a unique ID per job")
+    train(cfg, output)
 
 
 if __name__ == "__main__":

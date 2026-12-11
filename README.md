@@ -39,8 +39,7 @@ chế độ `-m`. Một thư mục kết quả đã tồn tại sẽ báo lỗi.
 Hydra gửi log vào [datndteam/DAC_AES](https://forge.coreweave.com/wandb/datndteam/DAC_AES)
 với group `maze`. Các lệnh Kaggle đặt ID `maze_01` đến `maze_08` bằng
 `wandb.run_id=...`. Run đơn không truyền ID thì dùng ID do W&B sinh.
-Với Hydra `-m`, ID được đánh số theo thứ tự job, từ `maze_01` mặc định.
-Dùng `wandb.run_prefix=maze_v2` cho một sweep mới.
+Với Hydra `-m`, để trống `wandb.run_id` để W&B sinh ID riêng cho từng job.
 Một ID trùng sẽ nối lịch sử vào run W&B hiện có và dùng lại collection của run đó.
 
 Mỗi profile `configs/variant/*.yaml` khai báo model bằng `_target_`.

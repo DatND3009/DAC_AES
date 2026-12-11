@@ -6,7 +6,7 @@ from omegaconf import OmegaConf
 ARTIFACT_TYPE = "maze-results"
 
 
-def start_run(cfg, run_id):
+def start_run(cfg):
     settings = cfg.wandb
     if settings.mode == "disabled":
         return nullcontext()
@@ -18,8 +18,8 @@ def start_run(cfg, run_id):
         entity=settings.entity,
         project=settings.project,
         group=settings.group,
-        id=run_id,
-        name=run_id,
+        id=settings.run_id,
+        name=settings.run_id,
         mode=settings.mode,
         resume="allow",
         config=OmegaConf.to_container(cfg, resolve=True),

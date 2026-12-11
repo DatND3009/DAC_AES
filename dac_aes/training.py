@@ -12,10 +12,10 @@ from .replay import ReplayBuffer
 from .tracking import log_metrics, start_run, upload_and_prune
 
 
-def train(cfg, output, run_id=None):
+def train(cfg, output):
     if output.exists():
         raise FileExistsError(f"Run directory already exists: {output}")
-    with start_run(cfg, run_id) as run:
+    with start_run(cfg) as run:
         if run is not None:
             run.define_metric("env_step")
             for prefix in ("train", "exploration", "aes"):
