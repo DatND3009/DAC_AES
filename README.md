@@ -37,10 +37,9 @@ chế độ `-m`. Một thư mục kết quả đã tồn tại sẽ báo lỗi.
 ## W&B
 
 Hydra gửi log vào [datndteam/DAC_AES](https://forge.coreweave.com/wandb/datndteam/DAC_AES)
-với group `maze`. Các lệnh Kaggle đặt ID `maze_01` đến `maze_08` bằng
-`wandb_cfg.run_id=...`. Run đơn không truyền ID thì dùng ID do W&B sinh.
-Với Hydra `-m`, để trống `wandb_cfg.run_id` để W&B sinh ID riêng cho từng job.
-Một ID trùng sẽ nối lịch sử vào run W&B hiện có và dùng lại collection của run đó.
+với group `maze`. Các lệnh Kaggle đặt tên hiển thị `maze_01` đến `maze_08`
+bằng `wandb_cfg.run_name=...`. W&B tự sinh ID riêng cho mỗi run.
+Có thể chạy lại với cùng tên hiển thị. Mỗi run vẫn có artifact riêng theo ID nội bộ.
 
 Mỗi profile `configs/variant/*.yaml` khai báo model bằng `_target_`.
 Hai profile AES kế thừa profile gốc rồi gắn scheduler qua Hydra.

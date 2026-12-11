@@ -18,10 +18,8 @@ def start_run(cfg):
         entity=settings.entity,
         project=settings.project,
         group=settings.group,
-        id=settings.run_id,
-        name=settings.run_id,
+        name=settings.run_name,
         mode=settings.mode,
-        resume="allow",
         config=OmegaConf.to_container(cfg, resolve=True),
         save_code=False,
     )
