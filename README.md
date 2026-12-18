@@ -1,83 +1,79 @@
 # DAC_AES
 
-Thí nghiệm khám phá trên nửa dưới của mê cung 4 phòng trong Hình 1(a) của DAC.
-Bản đồ là 100 × 50, vị trí và action liên tục, reward luôn bằng 0. Một run có
-300.000 bước và reset vị trí sau mỗi 1.000 bước. Steady giữ cửa A. Drift dùng
-A → B → C, sau khi hoàn thành bước 100.000 và 200.000. Các tọa độ tường được
-đọc xấp xỉ từ hình trong paper.
+Thí nghiệm pure exploration trên **maze DAC gốc đủ 4 phòng, 100 × 100**.
+Đợt hiện tại chỉ chạy **steady**, so sánh **SAC v2** và **DAC**, mỗi mô hình
+5 seed ghép cặp **42–46**: tổng cộng **10 run**, 300.000 bước/run.
 
-## Chạy
+Maze được khôi phục từ `GME_NP_pure` trong bytecode môi trường do tác giả
+DAC công bố. Tường và cửa dùng đúng chỉ số của tác giả, không còn lấy xấp xỉ
+nửa dưới từ hình. State/action liên tục, bắt đầu ở (0.5, 0.5), reward luôn
+bằng 0 và reset vị trí mỗi 1.000 bước. Va chạm dừng tại điểm chạm đầu tiên.
 
-Từ thư mục DAC_AES, dùng Python của `../.venv` dùng chung với SAC_AES.
+## Chạy local
+
+Dùng Python của `../.venv` dùng chung với SAC_AES:
 
 ```powershell
-& ..\.venv\Scripts\python.exe train.py drift=drift variant=dac_aes
-& ..\.venv\Scripts\python.exe train.py -m drift=steady,drift variant=sac,sac_aes,dac,dac_aes
+& ..\.venv\Scripts\python.exe train.py drift=steady variant=sac seed=42
+& ..\.venv\Scripts\python.exe train.py drift=steady variant=dac seed=42
+& ..\.venv\Scripts\python.exe train.py -m drift=steady variant=sac,dac seed=42,43,44,45,46
 ```
 
-Lệnh thứ hai chạy tám tổ hợp tuần tự. Seed nằm trong `configs/config.yaml`,
-mặc định là 42. Có thể đổi bằng `seed=43` hoặc thêm `seed=42,43,44` trong
-chế độ `-m`. Một thư mục kết quả đã tồn tại sẽ báo lỗi. Dùng
-`output_dir=results_luot_2` để lưu lượt mới.
+Lệnh cuối chạy cả 10 run tuần tự. Thêm `wandb_cfg.mode=disabled` để chạy
+chỉ với file local, hoặc `wandb_cfg.mode=offline` để lưu W&B offline.
+Run directory đã tồn tại sẽ báo lỗi. Đổi `output_dir=results_luot_2`
+nếu cần chạy một đợt khác.
 
-## Thiết lập
+## Kaggle
 
-- SAC dùng hai Q online, hai Q target và tự điều chỉnh nhiệt độ. SAC+AES
-  dùng scheduler dựa trên TD residual của hai Q.
-- DAC dùng hai Q, V, V target và ratio network. Actor dùng Q1 như repo
-  tác giả. Đích V dùng min(Q1, Q2) và entropy hỗn hợp của policy và replay.
-  Cả DAC và DAC+AES cố định hệ số trộn ở 0,5. Nhiệt độ của DAC là 1,0 theo
-  mặc định. DAC+AES dùng nhiệt độ AES cho actor và đích V. Hai biến thể DAC
-  tính Q/V theo đơn vị reward gốc, phù hợp cả khi reward bằng 0.
-- Các biến thể dùng cùng replay, kích thước mạng, số bước warm-up và bản đồ
-  ghép cặp. Runner đưa tọa độ về [-1,1] trước khi đưa vào mạng. Việc đếm ô
-  dùng tọa độ môi trường. Hết thời gian episode vẫn bootstrap từ quan sát
-  cuối trước khi reset. Tốc độ, ngân sách và seed có thể đổi bằng Hydra.
+Dùng [kaggle.ipynb](kaggle.ipynb). Có 10 dòng lệnh: SAC v2 và DAC, mỗi
+mô hình seed 42–46, tất cả steady. Giữ một dòng `!python` hoạt động và
+comment chín dòng còn lại bằng `#`, mỗi phiên Kaggle chạy một run.
 
-## W&B
+Bật Internet, cấp quyền secret `WANDB_API_KEY` và đẩy code mới lên GitHub
+trước khi chạy. Log nằm trong project `DAC_AES`, group `maze4_steady`.
 
-Hydra gửi log vào [datndteam/DAC_AES](https://forge.coreweave.com/wandb/datndteam/DAC_AES)
-với group `maze`. Các lệnh Kaggle đặt tên hiển thị `maze_01` đến `maze_08`
-bằng `wandb_cfg.run_name=...`. W&B tự sinh ID riêng cho mỗi run.
-Có thể chạy lại với cùng tên hiển thị. Mỗi run vẫn có artifact riêng theo ID nội bộ.
+## Thuật toán và thiết lập
 
-Mỗi profile `configs/variant/*.yaml` khai báo model bằng `_target_`.
-Hai profile AES kế thừa profile gốc rồi gắn scheduler qua Hydra.
-Ví dụ, chỉnh hệ số trộn bằng `variant.agent.mix_weight=0.6` với DAC,
-hoặc chỉnh phân vị AES bằng `aes.config.q=0.95` với biến thể có AES.
+- SAC v2: hai Q online, hai Q target, **không có V**; tự học temperature với
+  target entropy -2. Mỗi bước học cập nhật actor một lần, không dùng lịch
+  trễ/lặp từ AES. Đối chiếu repo Softlearning chính thức, commit
+  `a2fd8074058e9e0fdfee490ee154396b63e47eba`.
+- DAC: Q1/Q2, V/V target và ratio network; hệ số trộn 0.5, temperature 1.0.
+  Actor dùng Q1; V target dùng min(Q1,Q2) và entropy hỗn hợp policy/replay,
+  clip phần replay trong [-2,2]. Theo repo tác giả `seungyulhan/dac`,
+  commit `3595d8724ac47486812c7067bce3459f65268af7`.
+- Đây là bản port PyTorch của các phép cập nhật upstream. Hai policy dùng
+  Gaussian tanh, log std clip [-20,2], hai tầng ReLU 256.
+- Chung: gamma 0.999, tau 0.005, Adam 3e-4, batch 256, replay 1e6,
+  warm-up 1.000 bước uniform. Mạng nhận raw (x,y). Episode hết thời gian
+  vẫn bootstrap từ quan sát cuối trước reset.
 
-Trên Kaggle, thêm và cấp quyền cho secret `WANDB_API_KEY` trong notebook.
-Trên máy local, đặt biến môi trường cùng tên hoặc đăng nhập SDK W&B. Dùng
-`wandb_cfg.mode=disabled` để chạy chỉ với file local hoặc `wandb_cfg.mode=offline`
-để lưu log W&B vào máy.
+`configs/variant/*.yaml` khởi tạo model bằng Hydra `_target_`.
+Các profile AES vẫn được giữ cho công việc sau nhưng không nằm trong đợt 10 run.
+`drift=drift` vẫn trỏ đến môi trường nửa maze cũ; chưa thiết kế lại drift
+cho maze 4 phòng.
 
-Các đường temperature, entropy ước lượng, loss, TD proxy AES và số ô
-đã ghé dùng `env_step` làm trục ngang. `policy_entropy` là trung bình
-minibatch của `-log π`. Hai biến thể DAC còn có `mixture_entropy`, theo
-ước lượng entropy DAC đã clip phần từ replay.
+## Kết quả và tracking
 
-Khi run kết thúc, collection `<run_id>-results` nhận artifact chứa
-metadata, đường độ phủ, histogram và actor. Ở chế độ online, code đợi
-upload xác nhận rồi xóa các version cũ hơn trong chính collection đó.
-Tài khoản cần quyền xóa version trong project.
+Run mới ghi vào `results/dac_four_rooms/steady/<variant>/seed_<seed>/`,
+tách khỏi thư mục kết quả maze nửa trước đây.
 
-## Kết quả
+- `run.json`: cấu hình, phiên bản thư viện, layout và commit nguồn.
+- `coverage.jsonl`: số ô đã ghé, temperature, entropy ước lượng và loss.
+- `visits_*.npz`: histogram 100×100 tại 5k, 50k và 300k;
+  `cumulative[y,x]` là số lượt ghé toàn run,
+  `per_phase[0,y,x]` là histogram steady.
+- `summary.json`: coverage cuối và thời gian đến lần đầu qua một cửa.
+- `actor.pt`: trọng số actor cuối run; không phải checkpoint để resume toàn bộ training.
 
-Mỗi run ghi vào `results/<mode>/<variant>/seed_<seed>/`.
+Mỗi bước đếm vị trí sau action bằng floor rồi clip chỉ số ở biên.
+Không đếm thêm vị trí reset. Log/histogram chỉ lấy trajectory train,
+không chạy thêm evaluation episode. Trường `door=A` trong schema cũ biểu thị
+phase steady; cả bốn cửa của maze luôn mở cố định.
 
-- `coverage.jsonl` lưu số ô đã ghé trong cả run và trong đoạn hiện tại,
-  nhiệt độ, loss và các thống kê AES tại mốc log.
-- `visits_*.npz` lưu histogram lượt ghé theo ô tại 5k, 50k, cuối run và ngay
-  trước hai lần đổi cửa. Mảng `cumulative[y,x]` là tổng toàn run đến mốc đó.
-  `per_phase[phase,y,x]` là số lượt ghé trong từng đoạn. Mỗi bước tính một
-  lượt ghé theo vị trí sau action, kể cả khi đụng tường và đứng yên.
-- `summary.json` lưu độ phủ cuối và thời gian đến lần đầu qua cửa theo
-  từng đoạn. Giá trị `null` nghĩa là chưa quan sát được lần qua cửa trong
-  đoạn đó. `run.json` lưu cấu hình đã dùng và `actor.pt` lưu actor cuối run.
-
-Số liệu được thu trên trajectory train. Các mốc log và lưu histogram không
-chạy thêm episode.
-
-[DAC gốc](https://github.com/seungyulhan/dac/tree/3595d8724ac47486812c7067bce3459f65268af7) ·
-[Paper DAC](https://proceedings.mlr.press/v139/han21a/han21a.pdf) ·
-[Mã AES](https://github.com/WtxwNs/AES/tree/44db8ef79061bf26a17f2b5f330c1ec5201e2e3c)
+W&B dùng `env_step` làm trục ngang; `policy_entropy` là trung bình minibatch
+của `-log pi`, DAC có thêm `mixture_entropy`.
+Kết thúc run, artifact `<run_id>-results` chứa metadata, log, histogram và actor.
+Ở chế độ online, code chờ upload được commit rồi xóa các version cũ hơn
+trong đúng collection của run đó.

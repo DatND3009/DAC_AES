@@ -1,1 +1,1 @@
-"""Two-room exploration experiments with SAC, DAC, and AES."""
+"""Four-room DAC maze experiments with SAC v2 and DAC."""

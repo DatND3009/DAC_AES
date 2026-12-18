@@ -6,11 +6,10 @@ defaults:
   - _self_
 
 seed: 42
-output_dir: results
+output_dir: results/dac_four_rooms
 env:
-  _target_: dac_aes.maze.DacHalfMaze
+  _target_: ${drift.env_target}
   episode_length: 1000
-  drift_steps: [100000, 200000]
 training:
   total_steps: 300000
   learning_starts: 1000

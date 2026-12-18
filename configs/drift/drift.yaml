@@ -1,2 +1,3 @@
 name: drift
 enabled: true
+env_target: dac_aes.maze.DacHalfMaze

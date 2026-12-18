@@ -2,4 +2,3 @@ name: sac
 agent:
   _target_: dac_aes.agents.SAC
   config: ${training}
-  policy_frequency: 2

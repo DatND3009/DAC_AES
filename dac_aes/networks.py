@@ -5,12 +5,20 @@ from torch import nn
 from torch.nn import functional as F
 
 
+def initialize(layer):
+    if isinstance(layer, nn.Linear):
+        nn.init.xavier_uniform_(layer.weight)
+        nn.init.zeros_(layer.bias)
+
+
 def mlp(inputs, outputs, width):
-    return nn.Sequential(
+    model = nn.Sequential(
         nn.Linear(inputs, width), nn.ReLU(),
         nn.Linear(width, width), nn.ReLU(),
         nn.Linear(width, outputs),
     )
+    model.apply(initialize)
+    return model
 
 
 class ActionValue(nn.Module):
@@ -25,15 +33,12 @@ class ActionValue(nn.Module):
 class Actor(nn.Module):
     def __init__(self, width):
         super().__init__()
-        self.model = nn.Sequential(nn.Linear(2, width), nn.ReLU(),
-                                   nn.Linear(width, width), nn.ReLU())
-        self.mean = nn.Linear(width, 2)
-        self.log_std = nn.Linear(width, 2)
+        # Both upstream policies split one linear output into mean/log std.
+        self.model = mlp(2, 4, width)
 
     def distribution(self, state):
-        features = self.model(state)
-        mean = self.mean(features)
-        log_std = -5.0 + 3.5 * (self.log_std(features).tanh() + 1.0)
+        mean, log_std = self.model(state).chunk(2, dim=-1)
+        log_std = log_std.clamp(-20.0, 2.0)
         return torch.distributions.Normal(mean, log_std.exp())
 
     @staticmethod
@@ -48,4 +53,18 @@ class Actor(nn.Module):
 
     def log_prob(self, state, action):
         raw = torch.atanh(action.clamp(-1 + 1e-6, 1 - 1e-6))
+        return self.squashed_log_prob(self.distribution(state), raw)
+
+
+class DACActor(Actor):
+    """Density conventions in seungyulhan/dac's GaussianPolicy."""
+
+    @staticmethod
+    def squashed_log_prob(distribution, raw):
+        correction = (1.0 - raw.tanh().square() + 1e-6).log()
+        return (distribution.log_prob(raw) - correction).sum(dim=-1, keepdim=True)
+
+    def log_prob(self, state, action):
+        # Upstream shrinks replay actions before applying atanh.
+        raw = torch.atanh(action - action.sign() * 1e-3)
         return self.squashed_log_prob(self.distribution(state), raw)

@@ -39,17 +39,19 @@ def train_maze(cfg, output, run):
     if device.type == "cpu":
         torch.set_num_threads(tr.cpu_threads)
 
-    env = instantiate(cfg.env, door_drift=cfg.drift.enabled)
+    env = instantiate(cfg.env, **({"door_drift": True} if cfg.drift.enabled else {}))
     state, _ = env.reset(seed=cfg.seed)
     env.action_space.seed(cfg.seed)
-    size = env.observation_space.high
+    size = np.array([env.WIDTH, env.HEIGHT], dtype=np.float32)
     agent = instantiate(cfg.variant.agent, device=device)
     replay = ReplayBuffer(tr.buffer_size, cfg.seed, device)
 
     output.mkdir(parents=True, exist_ok=False)
     metadata = {"config": OmegaConf.to_container(cfg, resolve=True), "device": str(device),
                 "python": sys.version.split()[0], "gymnasium": gymnasium.__version__,
-                "torch": torch.__version__, "numpy": np.__version__}
+                "torch": torch.__version__, "numpy": np.__version__,
+                "layout": env.layout, "observation_transform": "identity",
+                "implementation": "pytorch_port"}
     if run is not None:
         metadata["wandb_run_id"] = run.id
     (output / "run.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
@@ -65,11 +67,10 @@ def train_maze(cfg, output, run):
 
     with (output / "coverage.jsonl").open("w", encoding="utf-8") as log:
         for step in range(1, tr.total_steps + 1):
-            # Network inputs use a fixed rescaling; coverage uses original coordinates.
-            normalized = 2 * state / size - 1
-            action = env.action_space.sample() if step <= tr.learning_starts else agent.action(normalized)
+            # The upstream maze exposes raw (x, y); no extra rescaling is applied.
+            action = env.action_space.sample() if step <= tr.learning_starts else agent.action(state)
             next_state, reward, terminated, truncated, info = env.step(action)
-            replay.add(normalized, action, reward, 2 * next_state / size - 1, terminated)
+            replay.add(state, action, reward, next_state, terminated)
 
             phase = "ABC".index(info["door"])
             x, y = np.minimum(next_state.astype(int), size.astype(int) - 1)
@@ -80,7 +81,6 @@ def train_maze(cfg, output, run):
 
             state = env.reset()[0] if terminated or truncated else next_state
             if step > tr.learning_starts:
-                # The SAC reference triggers its delayed actor by zero-based index.
                 agent.update(replay.sample(tr.batch_size), step - 1)
             if step % tr.log_every == 0 or step in snapshots:
                 row = {"step": step, "door": info["door"], "visited_cells": int(np.count_nonzero(counts)),
