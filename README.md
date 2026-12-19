@@ -7,7 +7,8 @@ Thí nghiệm pure exploration trên **maze DAC gốc đủ 4 phòng, 100 × 100
 Maze được khôi phục từ `GME_NP_pure` trong bytecode môi trường do tác giả
 DAC công bố. Tường và cửa dùng đúng chỉ số của tác giả, không còn lấy xấp xỉ
 nửa dưới từ hình. State/action liên tục, bắt đầu ở (0.5, 0.5), reward luôn
-bằng 0 và reset vị trí mỗi 1.000 bước. Va chạm dừng tại điểm chạm đầu tiên.
+bằng 0 và reset vị trí mỗi 1.000 bước. Adapter Gymnasium gọi trực tiếp core
+GridMap cho chuyển động, va chạm, làm tròn giao điểm lưới và reset.
 
 ## Chạy local
 
@@ -40,9 +41,11 @@ trước khi chạy. Log nằm trong project `DAC_AES`, group `maze4_steady`.
   trễ/lặp từ AES. Đối chiếu repo Softlearning chính thức, commit
   `a2fd8074058e9e0fdfee490ee154396b63e47eba`.
 - DAC: Q1/Q2, V/V target và ratio network; hệ số trộn 0.5, temperature 1.0.
-  Actor dùng Q1; V target dùng min(Q1,Q2) và entropy hỗn hợp policy/replay,
-  clip phần replay trong [-2,2]. Theo repo tác giả `seungyulhan/dac`,
-  commit `3595d8724ac47486812c7067bce3459f65268af7`.
+  Actor và V target dùng min(Q1,Q2); V target có thêm entropy hỗn hợp
+  policy/replay, clip phần replay trong [-2,2]. Nguồn là repo tác giả
+  `seungyulhan/dac`, commit `3595d8724ac47486812c7067bce3459f65268af7`;
+  actor đã đổi từ Q1 trong repo sang min(Q1,Q2) theo mô tả của paper.
+  Ratio được clamp vào [1e-6, 1-1e-6] trước mọi phép log.
 - Đây là bản port PyTorch của các phép cập nhật upstream. Hai policy dùng
   Gaussian tanh, log std clip [-20,2], hai tầng ReLU 256.
 - Chung: gamma 0.999, tau 0.005, Adam 3e-4, batch 256, replay 1e6,

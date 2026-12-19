@@ -107,15 +107,18 @@ class SAC(ActorCritic):
 
 
 class DAC(ActorCritic):
-    """Fixed-mixture DAC from seungyulhan/dac (Q1/Q2, V/V target, ratio)."""
+    """Fixed-mixture DAC with a min-Q actor, following the paper's description."""
 
     actor_type = DACActor
 
-    def __init__(self, config, device, mix_weight, temperature, scheduler=None):
+    def __init__(self, config, device, mix_weight, temperature, scheduler=None, ratio_epsilon=1e-6):
         if not 0 < mix_weight < 1 or temperature <= 0:
             raise ValueError("Invalid DAC mixture weight or temperature")
+        if not torch.finfo(torch.float32).eps <= ratio_epsilon < 0.5:
+            raise ValueError("ratio_epsilon must be representable in float32 and less than 0.5")
         super().__init__(config, device, scheduler)
         self.rho = mix_weight
+        self.ratio_epsilon = ratio_epsilon
         self.temperature = self.aes.value if self.aes is not None else temperature
         self.value = mlp(2, 1, config.hidden_dim).to(device)
         # The published DAC code initializes target V independently, then runs
@@ -126,8 +129,11 @@ class DAC(ActorCritic):
         self.ratio_opt = torch.optim.Adam(self.ratio.parameters(), lr=config.q_lr)
         soft_update(self.value, self.value_target, self.config.tau)
 
+    def ratio_probability(self, state, action):
+        return self.ratio(state, action).sigmoid().clamp(self.ratio_epsilon, 1 - self.ratio_epsilon)
+
     def log_ratio(self, state, action):
-        return (self.ratio(state, action).sigmoid() + 1e-20).log()
+        return self.ratio_probability(state, action).log()
 
     def update(self, batch, step):
         state, action, reward, next_state, done = batch
@@ -140,12 +146,12 @@ class DAC(ActorCritic):
 
         # The upstream TF graph shares this policy sample across all losses.
         new_action, log_pi = self.actor.sample(state)
-        ratio_pi = self.ratio(state, new_action).sigmoid()
-        ratio_replay = self.ratio(state, action).sigmoid()
-        log_ratio_pi = (ratio_pi + 1e-20).log()
-        log_ratio_replay = (ratio_replay + 1e-20).log()
+        ratio_pi = self.ratio_probability(state, new_action)
+        ratio_replay = self.ratio_probability(state, action)
+        log_ratio_pi = ratio_pi.log()
+        log_ratio_replay = ratio_replay.log()
         ratio_loss = -(self.rho * log_ratio_pi
-                       + (1 - self.rho) * (1 - ratio_replay + 1e-20).log()).mean()
+                       + (1 - self.rho) * torch.log1p(-ratio_replay)).mean()
 
         q1_pi, q2_pi = self.q1(state, new_action), self.q2(state, new_action)
         with torch.no_grad():
@@ -155,8 +161,9 @@ class DAC(ActorCritic):
             entropy = self.rho * surprise_pi + (1 - self.rho) * surprise_replay.clamp(-action_dim, action_dim)
             value_target = torch.minimum(q1_pi, q2_pi) + self.temperature * entropy
         value_loss = 0.5 * F.mse_loss(self.value(state), value_target)
-        # Q1 is intentional: this matches the authors' published code.
-        actor_loss = (self.temperature * self.rho * (log_pi - log_ratio_pi) - q1_pi).mean()
+        # The paper specifies clipped double Q for the actor as well as V.
+        actor_loss = (self.temperature * self.rho * (log_pi - log_ratio_pi)
+                      - torch.minimum(q1_pi, q2_pi)).mean()
         optimize_all([(self.q_opt, critic_loss), (self.actor_opt, actor_loss),
                       (self.value_opt, value_loss), (self.ratio_opt, ratio_loss)])
         soft_update(self.value, self.value_target, self.config.tau)

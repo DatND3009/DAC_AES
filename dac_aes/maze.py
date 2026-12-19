@@ -3,23 +3,15 @@
 import gymnasium as gym
 import numpy as np
 
+from ._gridmap import BlockCoorDelta, GridMap2D, GridMapEnv
+
 
 class DacMaze(gym.Env):
-    """100 x 100 pure-exploration maze recovered from the authors' GME_NP_pure.
-
-    Layout recovered from GME_NP_pure in seungyulhan/dac, commit 3595d872.
-    Movement stops at the first wall/border contact, following GridMap.
-    """
+    """Gymnasium adapter over DAC's original four-room GridMap dynamics."""
 
     WIDTH = HEIGHT = 100.0
     WALL_LEFT, WALL_RIGHT = 48.0, 53.0
     OPENINGS = ((15.0, 25.0), (75.0, 85.0))
-    WALLS = ((48.0, 53.0, 0.0, 15.0),
-             (48.0, 53.0, 25.0, 75.0),
-             (48.0, 53.0, 85.0, 100.0),
-             (0.0, 15.0, 48.0, 53.0),
-             (25.0, 75.0, 48.0, 53.0),
-             (85.0, 100.0, 48.0, 53.0))
     layout = "dac_four_rooms"
 
     def __init__(self, *, episode_length=1000):
@@ -29,77 +21,57 @@ class DacMaze(gym.Env):
         self.episode_length = episode_length
         self.action_space = gym.spaces.Box(-1.0, 1.0, shape=(2,), dtype=np.float32)
         self.observation_space = gym.spaces.Box(0.0, 100.0, shape=(2,), dtype=np.float32)
+
+        # Exact GME_NP_pure constructor from the DAC repository: (row, column).
+        grid = GridMap2D(100, 100, outOfBoundValue=0)
+        grid.valueStartingBlock = grid.valueEndingBlock = 0
+        grid.valueNormalBlock = grid.valueObstacleBlock = 0
+        grid.initialize()
+        grid.set_starting_block((0, 0))
+        for i in range(5):
+            for j in range(100):
+                if not (15 <= j < 25 or 75 <= j < 85):
+                    grid.add_obstacle((48 + i, j))
+                    grid.add_obstacle((j, 48 + i))
+        self._grid = GridMapEnv(name="DAC pure exploration", gridMap=grid)
+        self._grid.reset()
         self.obstacle_mask = np.zeros((100, 100), dtype=bool)
-        for left, right, bottom, top in self.WALLS:
-            self.obstacle_mask[int(bottom):int(top), int(left):int(right)] = True
+        for row, column in grid.obstacleIndices:
+            self.obstacle_mask[row, column] = True
         self.steps = self._elapsed = 0
-        self._position = np.array([0.5, 0.5], dtype=np.float64)
         self._last_room = 0
 
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
+        coor = self._grid.reset()
         self._elapsed = 0
-        self._position[:] = (0.5, 0.5)
         self._last_room = 0
-        return self._position.astype(np.float32), {"room": 0}
-
-    @staticmethod
-    def _snap(position):
-        # GridMap's round_if_needed uses this tolerance at grid intersections.
-        nearest = np.rint(position)
-        return np.where(np.abs(position - nearest) < 1e-4, nearest, position)
-
-    @classmethod
-    def _move(cls, position, action):
-        start = cls._snap(position)
-        fraction = 1.0
-        collision = False
-        for origin, delta, limit in zip(start, action, (cls.WIDTH, cls.HEIGHT)):
-            # GridMap also prevents tangential travel along the outside border.
-            if (origin == 0 and delta <= 0) or (origin == limit and delta >= 0):
-                return start.copy(), True
-            if delta:
-                contact = ((limit if delta > 0 else 0.0) - origin) / delta
-                if 0 <= contact <= fraction:
-                    fraction, collision = contact, True
-        for left, right, bottom, top in cls.WALLS:
-            enter, leave = -np.inf, np.inf
-            for origin, delta, low, high in zip(start, action, (left, bottom), (right, top)):
-                if delta == 0:
-                    if not low <= origin <= high:
-                        break
-                else:
-                    first, last = sorted(((low - origin) / delta, (high - origin) / delta))
-                    enter, leave = max(enter, first), min(leave, last)
-            else:
-                # A contact at t=0 may be left when moving away from the wall.
-                if enter <= leave and leave > 0 and 0 <= max(enter, 0) <= fraction:
-                    fraction, collision = max(enter, 0), True
-        result = start + fraction * action if collision else position + action
-        if collision:
-            result = cls._snap(result)
-        return result, collision
+        return np.array([coor.x, coor.y], dtype=np.float32), {"room": 0}
 
     @classmethod
     def room_at(cls, position):
         x, y = position
         if cls.WALL_LEFT <= x <= cls.WALL_RIGHT or cls.WALL_LEFT <= y <= cls.WALL_RIGHT:
-            return None  # Inside a doorway or on a wall face.
+            return None
         return int(x > cls.WALL_RIGHT) + 2 * int(y > cls.WALL_RIGHT)
 
     def step(self, action):
         action = np.asarray(action, dtype=np.float64)
         if action.shape != (2,) or not np.isfinite(action).all() or (np.abs(action) > 1).any():
             raise ValueError("Expected two finite action components in [-1, 1]")
-        self._position, collision = self._move(self._position, action)
-        room = self.room_at(self._position)
+        previous = self._grid.agentCurrentLoc
+        candidate = np.array([previous.x, previous.y]) + action
+        coor, reward, terminated, _ = self._grid.step(BlockCoorDelta(action[0], action[1]))
+        position = np.array([coor.x, coor.y], dtype=np.float64)
+        collision = not np.allclose(position, candidate, rtol=0, atol=1e-4)
+        room = self.room_at(position)
         crossed = room is not None and room != self._last_room
         if room is not None:
             self._last_room = room
         self.steps += 1
         self._elapsed += 1
         info = {"door": "A", "room": room, "crossed_door": crossed, "collision": collision}
-        return self._position.astype(np.float32), 0.0, False, self._elapsed >= self.episode_length, info
+        return position.astype(np.float32), float(reward), terminated, self._elapsed >= self.episode_length, info
 
 
 class DacHalfMaze(gym.Env):

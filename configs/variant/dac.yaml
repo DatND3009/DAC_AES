@@ -4,3 +4,4 @@ agent:
   config: ${training}
   mix_weight: 0.5
   temperature: 1.0
+  ratio_epsilon: 0.000001
