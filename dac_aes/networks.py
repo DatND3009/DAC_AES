@@ -56,6 +56,15 @@ class Actor(nn.Module):
         return self.squashed_log_prob(self.distribution(state), raw)
 
 
+class SAC2018Actor(Actor):
+    """GaussianPolicy's tanh density in haarnoja/sac (ICML 2018)."""
+
+    @staticmethod
+    def squashed_log_prob(distribution, raw):
+        correction = (1.0 - raw.tanh().square() + 1e-6).log()
+        return (distribution.log_prob(raw) - correction).sum(dim=-1, keepdim=True)
+
+
 class DACActor(Actor):
     """Density conventions in seungyulhan/dac's GaussianPolicy."""
 

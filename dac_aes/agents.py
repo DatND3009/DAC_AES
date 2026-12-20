@@ -1,4 +1,4 @@
-"""PyTorch ports of SAC v2 (Softlearning) and DAC (seungyulhan/dac)."""
+"""PyTorch ports of SAC 2018, SAC v2, and DAC."""
 
 import copy
 import math
@@ -6,7 +6,7 @@ import math
 import torch
 from torch.nn import functional as F
 
-from .networks import ActionValue, Actor, DACActor, mlp
+from .networks import ActionValue, Actor, DACActor, SAC2018Actor, mlp
 
 
 def optimize_all(updates):
@@ -104,6 +104,53 @@ class SAC(ActorCritic):
         # One policy/temperature update per critic update, without AES's delay.
         soft_update(self.q1, self.q1_target, self.config.tau)
         soft_update(self.q2, self.q2_target, self.config.tau)
+
+
+class SAC_2018(ActorCritic):
+    """Original SAC: twin Q, V/target V, fixed entropy coefficient of one.
+
+    Source: https://github.com/haarnoja/sac/blob/master/sac/algos/sac.py
+    GaussianPolicy, uniform action prior, reparameterized policy gradients.
+    The common training config supplies the maze experiment's hyperparameters.
+    """
+
+    actor_type = SAC2018Actor
+
+    def __init__(self, config, device, reward_scale=1.0):
+        if not math.isfinite(reward_scale) or reward_scale <= 0:
+            raise ValueError("reward_scale must be finite and positive")
+        super().__init__(config, device, scheduler=None)
+        self.reward_scale = reward_scale
+        self.temperature = 1.0
+        self.value = mlp(2, 1, config.hidden_dim).to(device)
+        # Upstream creates target V separately and calls its Polyak op once
+        # in _init_training, rather than making a hard copy of online V.
+        self.value_target = mlp(2, 1, config.hidden_dim).to(device).requires_grad_(False)
+        self.value_opt = torch.optim.Adam(self.value.parameters(), lr=config.q_lr)
+        soft_update(self.value, self.value_target, config.tau)
+
+    def update(self, batch, step):
+        state, action, reward, next_state, done = batch
+        with torch.no_grad():
+            target = (self.reward_scale * reward
+                      + self.config.gamma * (1 - done) * self.value_target(next_state))
+        critic_loss = self.critic_loss(self.q1(state, action), self.q2(state, action), target)
+
+        # One policy sample is shared by the actor and value losses upstream.
+        new_action, log_pi = self.actor.sample(state)
+        q1_pi = self.q1(state, new_action)
+        q2_pi = self.q2(state, new_action)
+        value_target = (torch.minimum(q1_pi, q2_pi) - log_pi).detach()
+        value_loss = 0.5 * F.mse_loss(self.value(state), value_target)
+        # Keep Q1 here: this is the actor loss in the original SAC repository.
+        # GaussianPolicy does not register Normal.reg_loss_t in the TF
+        # REGULARIZATION_LOSSES collection, so no extra penalty is applied.
+        actor_loss = (log_pi - q1_pi).mean()
+        optimize_all([(self.q_opt, critic_loss), (self.actor_opt, actor_loss),
+                      (self.value_opt, value_loss)])
+        soft_update(self.value, self.value_target, self.config.tau)
+        self.losses = {"critic_loss": critic_loss.detach(), "actor_loss": actor_loss.detach(),
+                       "value_loss": value_loss.detach(), "policy_entropy": -log_pi.detach().mean()}
 
 
 class DAC(ActorCritic):

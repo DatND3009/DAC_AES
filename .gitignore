@@ -2,3 +2,6 @@ __pycache__/
 results/
 /wandb/
 /tests/
+
+*.ipynb
+*.xlsx

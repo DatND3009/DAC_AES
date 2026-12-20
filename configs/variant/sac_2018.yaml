@@ -1,0 +1,5 @@
+name: sac_2018
+agent:
+  _target_: dac_aes.agents.SAC_2018
+  config: ${training}
+  reward_scale: 1.0
