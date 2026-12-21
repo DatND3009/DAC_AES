@@ -1,0 +1,8 @@
+name: dac_dynamic_beta
+agent:
+  _target_: dac_aes.agents.DACDynamicBeta
+  config: ${training}
+  mix_weight: 0.5
+  temperature: 1.0
+  target_entropy: -2.0
+  ratio_epsilon: 0.000001

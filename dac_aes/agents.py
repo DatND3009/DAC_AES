@@ -182,6 +182,9 @@ class DAC(ActorCritic):
     def log_ratio(self, state, action):
         return self.ratio_probability(state, action).log()
 
+    def temperature_updates(self, log_pi):
+        return []
+
     def update(self, batch, step):
         state, action, reward, next_state, done = batch
         with torch.no_grad():
@@ -211,9 +214,45 @@ class DAC(ActorCritic):
         # The paper specifies clipped double Q for the actor as well as V.
         actor_loss = (self.temperature * self.rho * (log_pi - log_ratio_pi)
                       - torch.minimum(q1_pi, q2_pi)).mean()
-        optimize_all([(self.q_opt, critic_loss), (self.actor_opt, actor_loss),
-                      (self.value_opt, value_loss), (self.ratio_opt, ratio_loss)])
+        updates = [(self.q_opt, critic_loss), (self.actor_opt, actor_loss),
+                   (self.value_opt, value_loss), (self.ratio_opt, ratio_loss)]
+        updates.extend(self.temperature_updates(log_pi))
+        optimize_all(updates)
         soft_update(self.value, self.value_target, self.config.tau)
         self.losses = {"critic_loss": critic_loss.detach(), "actor_loss": actor_loss.detach(),
                        "value_loss": value_loss.detach(), "ratio_loss": ratio_loss.detach(),
                        "mixture_entropy": entropy.mean(), "policy_entropy": -log_pi.detach().mean()}
+
+
+class DACDynamicBeta(DAC):
+    """DAC with fixed mixture alpha and SAC-style automatic entropy beta.
+
+    The controller targets policy action entropy E[-log pi], as in SAC,
+    rather than DAC's mixed policy/replay entropy. This is a new variant.
+    """
+
+    def __init__(self, config, device, mix_weight=0.5, temperature=1.0,
+                 target_entropy=-2.0, ratio_epsilon=1e-6):
+        if not math.isfinite(temperature) or temperature <= 0:
+            raise ValueError("Initial beta must be finite and positive")
+        if not math.isfinite(target_entropy):
+            raise ValueError("target_entropy must be finite")
+        super().__init__(config, device, mix_weight, temperature, ratio_epsilon=ratio_epsilon)
+        self.target_entropy = target_entropy
+        self.log_temperature = torch.tensor([math.log(temperature)], device=device, requires_grad=True)
+        self.temperature_opt = torch.optim.Adam([self.log_temperature], lr=config.policy_lr)
+
+    def temperature_updates(self, log_pi):
+        # SAC's log-temperature objective; detach prevents changing the actor
+        # through this loss. target_entropy uses the signed SAC convention.
+        loss = -(self.log_temperature * (log_pi.detach() + self.target_entropy)).mean()
+        self._temperature_loss = loss.detach()
+        return [(self.temperature_opt, loss)]
+
+    def update(self, batch, step):
+        super().update(batch, step)
+        self.temperature = self.log_temperature.detach().exp().item()
+        self.losses["temperature_loss"] = self._temperature_loss
+
+    def metrics(self):
+        return {**super().metrics(), "beta": self.temperature, "target_entropy": self.target_entropy}
