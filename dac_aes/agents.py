@@ -224,6 +224,79 @@ class DAC(ActorCritic):
                        "mixture_entropy": entropy.mean(), "policy_entropy": -log_pi.detach().mean()}
 
 
+class DACDynamicAlpha(DAC):
+    """State-dependent mixture alpha (DAC Appendix C.1); fixed beta.
+
+    The alpha network uses 0.5 + 0.49 * sigmoid(logit), with L2 on all
+    weights and biases, as in seungyulhan/dac's mlp_alpha.
+    """
+
+    def __init__(self, config, device, temperature=1.0, control_coefficient=-4.0,
+                 alpha_regularization=1e-3, ratio_epsilon=1e-6):
+        if not math.isfinite(control_coefficient):
+            raise ValueError("control_coefficient must be finite")
+        if not math.isfinite(alpha_regularization) or alpha_regularization < 0:
+            raise ValueError("alpha_regularization must be finite and nonnegative")
+        super().__init__(config, device, mix_weight=0.5, temperature=temperature,
+                         ratio_epsilon=ratio_epsilon)
+        self.control_coefficient = control_coefficient
+        self.alpha_regularization = alpha_regularization
+        self.alpha_network = mlp(2, 1, config.hidden_dim).to(device)
+        self.alpha_opt = torch.optim.Adam(self.alpha_network.parameters(), lr=config.policy_lr)
+
+    def mixture_alpha(self, state):
+        return 0.5 + 0.49 * self.alpha_network(state).sigmoid()
+
+    def alpha_objective(self, alpha, log_ratio_pi, log_pi, log_ratio_replay, log_pi_replay):
+        # Hold actor/ratio fixed when minimizing over xi. Keep the explicit
+        # log(alpha) dependence and replay clipping from the original TF loss.
+        log_alpha = alpha.log()
+        policy_surprise = log_ratio_pi.detach() - log_alpha - log_pi.detach()
+        replay_surprise = log_ratio_replay.detach() - log_alpha - log_pi_replay.detach()
+        entropy = alpha * policy_surprise + (1 - alpha) * replay_surprise.clamp(-2, 2)
+        return (entropy - alpha * self.control_coefficient).mean()
+
+    def update(self, batch, step):
+        state, action, reward, next_state, done = batch
+        alpha = self.mixture_alpha(state)
+        rho = alpha.detach()
+        with torch.no_grad():
+            target = reward + (1 - done) * self.config.gamma * self.value_target(next_state)
+        critic_loss = self.critic_loss(self.q1(state, action), self.q2(state, action), target)
+        new_action, log_pi = self.actor.sample(state)
+        ratio_pi = self.ratio_probability(state, new_action)
+        ratio_replay = self.ratio_probability(state, action)
+        log_ratio_pi, log_ratio_replay = ratio_pi.log(), ratio_replay.log()
+        ratio_loss = -(rho * log_ratio_pi + (1 - rho) * torch.log1p(-ratio_replay)).mean()
+        q1_pi, q2_pi = self.q1(state, new_action), self.q2(state, new_action)
+        with torch.no_grad():
+            log_pi_replay = self.actor.log_prob(state, action)
+            surprise_pi = log_ratio_pi - rho.log() - log_pi
+            surprise_replay = log_ratio_replay - rho.log() - log_pi_replay
+            entropy = rho * surprise_pi + (1 - rho) * surprise_replay.clamp(-2, 2)
+            value_target = torch.minimum(q1_pi, q2_pi) + self.temperature * entropy
+        value_loss = 0.5 * F.mse_loss(self.value(state), value_target)
+        actor_loss = (self.temperature * rho * (log_pi - log_ratio_pi)
+                      - torch.minimum(q1_pi, q2_pi)).mean()
+        alpha_loss = self.alpha_objective(alpha, log_ratio_pi, log_pi, log_ratio_replay, log_pi_replay)
+        alpha_reg = 0.5 * self.alpha_regularization * sum(p.square().sum() for p in self.alpha_network.parameters())
+        updates = [(self.q_opt, critic_loss), (self.actor_opt, actor_loss),
+                   (self.value_opt, value_loss), (self.ratio_opt, ratio_loss),
+                   (self.alpha_opt, alpha_loss + alpha_reg)]
+        updates.extend(self.temperature_updates(log_pi))
+        optimize_all(updates)
+        soft_update(self.value, self.value_target, self.config.tau)
+        self.losses = {"critic_loss": critic_loss.detach(), "actor_loss": actor_loss.detach(),
+                       "value_loss": value_loss.detach(), "ratio_loss": ratio_loss.detach(),
+                       "alpha_loss": alpha_loss.detach(), "alpha_reg_loss": alpha_reg.detach(),
+                       "alpha_mean": rho.mean(), "alpha_min": rho.min(), "alpha_max": rho.max(),
+                       "mixture_entropy": entropy.mean(), "policy_entropy": -log_pi.detach().mean()}
+
+    def metrics(self):
+        return {**super().metrics(), "beta": self.temperature,
+                "alpha_control_coefficient": self.control_coefficient}
+
+
 class DACDynamicBeta(DAC):
     """DAC with fixed mixture alpha and SAC-style automatic entropy beta.
 
@@ -256,3 +329,30 @@ class DACDynamicBeta(DAC):
 
     def metrics(self):
         return {**super().metrics(), "beta": self.temperature, "target_entropy": self.target_entropy}
+
+
+class DACDynamicAlphaBeta(DACDynamicAlpha):
+    """State-dependent DAC alpha plus SAC-style automatic beta."""
+
+    def __init__(self, config, device, temperature=1.0, target_entropy=-2.0,
+                 control_coefficient=-4.0, alpha_regularization=1e-3, ratio_epsilon=1e-6):
+        if not math.isfinite(temperature) or temperature <= 0:
+            raise ValueError("Initial beta must be finite and positive")
+        if not math.isfinite(target_entropy):
+            raise ValueError("target_entropy must be finite")
+        super().__init__(config, device, temperature, control_coefficient,
+                         alpha_regularization, ratio_epsilon)
+        self.target_entropy = target_entropy
+        self.log_temperature = torch.tensor([math.log(temperature)], device=device, requires_grad=True)
+        self.temperature_opt = torch.optim.Adam([self.log_temperature], lr=config.policy_lr)
+
+    def temperature_updates(self, log_pi):
+        return DACDynamicBeta.temperature_updates(self, log_pi)
+
+    def update(self, batch, step):
+        super().update(batch, step)
+        self.temperature = self.log_temperature.detach().exp().item()
+        self.losses["temperature_loss"] = self._temperature_loss
+
+    def metrics(self):
+        return {**super().metrics(), "target_entropy": self.target_entropy}

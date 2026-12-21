@@ -1,0 +1,8 @@
+name: dac_dynamic_alpha
+agent:
+  _target_: dac_aes.agents.DACDynamicAlpha
+  config: ${training}
+  temperature: 1.0
+  control_coefficient: -4.0
+  alpha_regularization: 0.001
+  ratio_epsilon: 0.000001
