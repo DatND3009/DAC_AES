@@ -1,6 +1,0 @@
-{"step": 0, "event": "start", "room": 0, "episode": 0, "phase": 0, "target_cells": [[39, 42], [62, 34], [25, 84]], "door_openings": [[15, 25], [75, 85]]}
-{"step": 4, "event": "end", "episode": 0, "length": 4, "episode_return": 0.0, "unique_targets": 0}
-{"step": 4, "event": "start", "room": 0, "episode": 1, "phase": 1, "target_cells": [[18, 16], [81, 21], [40, 74]], "door_openings": [[30, 40], [60, 70]]}
-{"step": 8, "event": "end", "episode": 1, "length": 4, "episode_return": 0.0, "unique_targets": 0}
-{"step": 8, "event": "start", "room": 0, "episode": 2, "phase": 2, "target_cells": [[16, 9], [91, 27], [19, 95]], "door_openings": [[15, 25], [75, 85]]}
-{"step": 12, "event": "end", "episode": 2, "length": 4, "episode_return": 0.0, "unique_targets": 0}
