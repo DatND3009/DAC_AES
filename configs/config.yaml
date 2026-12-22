@@ -1,5 +1,7 @@
 defaults:
   - drift: steady
+  - env: original_maze
+  - mode: legacy
   - variant: sac
   - wandb_cfg: forge
   - override hydra/job_logging: disabled
@@ -7,9 +9,6 @@ defaults:
 
 seed: 42
 output_dir: results/dac_four_rooms
-env:
-  _target_: ${drift.env_target}
-  episode_length: 1000
 training:
   total_steps: 300000
   learning_starts: 1000

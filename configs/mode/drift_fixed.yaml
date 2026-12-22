@@ -1,0 +1,3 @@
+name: drift_fixed
+door_drift: true
+target_mode: fixed

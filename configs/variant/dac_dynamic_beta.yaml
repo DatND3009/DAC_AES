@@ -4,5 +4,5 @@ agent:
   config: ${training}
   mix_weight: 0.5
   temperature: 1.0
-  target_entropy: -2.0
+  target_entropy: -2.0  # Lower bound on the clipped policy/replay mixture entropy.
   ratio_epsilon: 0.000001

@@ -1,0 +1,140 @@
+{
+  "config": {
+    "drift": {
+      "name": "steady",
+      "enabled": false,
+      "env_target": "dac_aes.maze.DacMaze"
+    },
+    "env": {
+      "_target_": "dac_aes.environments.MazeCustomV1",
+      "episode_length": 4,
+      "door_drift": true,
+      "target_mode": "episode",
+      "drift_steps": [
+        4,
+        8
+      ],
+      "fixed_targets": [
+        [
+          25,
+          25
+        ],
+        [
+          75,
+          25
+        ],
+        [
+          25,
+          75
+        ]
+      ]
+    },
+    "mode": {
+      "name": "drift_random",
+      "door_drift": true,
+      "target_mode": "episode"
+    },
+    "variant": {
+      "name": "dac",
+      "agent": {
+        "_target_": "dac_aes.agents.DAC",
+        "config": {
+          "total_steps": 12,
+          "learning_starts": 2,
+          "buffer_size": 32,
+          "batch_size": 4,
+          "hidden_dim": 8,
+          "gamma": 0.999,
+          "tau": 0.005,
+          "policy_lr": 0.0003,
+          "q_lr": 0.0003,
+          "log_every": 4,
+          "heatmap_steps": [
+            4,
+            8,
+            12
+          ],
+          "cuda": false,
+          "cpu_threads": 1
+        },
+        "mix_weight": 0.5,
+        "temperature": 1.0,
+        "ratio_epsilon": 1e-06
+      }
+    },
+    "wandb_cfg": {
+      "mode": "disabled",
+      "base_url": "https://api.forge.coreweave.com",
+      "entity": "datndteam",
+      "project": "DAC_AES",
+      "group": "maze_custom_v1_drift_random",
+      "run_name": null
+    },
+    "seed": 42,
+    "output_dir": "tmp/custom_v1/cli_smoke",
+    "training": {
+      "total_steps": 12,
+      "learning_starts": 2,
+      "buffer_size": 32,
+      "batch_size": 4,
+      "hidden_dim": 8,
+      "gamma": 0.999,
+      "tau": 0.005,
+      "policy_lr": 0.0003,
+      "q_lr": 0.0003,
+      "log_every": 4,
+      "heatmap_steps": [
+        4,
+        8,
+        12
+      ],
+      "cuda": false,
+      "cpu_threads": 1
+    },
+    "aes": {
+      "_target_": "dac_aes.aes.AESScheduler",
+      "config": {
+        "_target_": "dac_aes.aes.AESConfig",
+        "q": 0.9,
+        "beta": 0.95,
+        "kappa": 1.0,
+        "lambda_min": 0.0001,
+        "lambda_max": 1.0
+      }
+    }
+  },
+  "device": "cpu",
+  "python": "3.11.9",
+  "gymnasium": "1.4.0",
+  "torch": "2.15.0+cpu",
+  "numpy": "2.4.6",
+  "layout": "maze_custom_v1",
+  "observation_transform": "identity",
+  "implementation": "pytorch_port",
+  "observation_dim": 2,
+  "action_dim": 2,
+  "critic_convention": "reward_divided_by_beta",
+  "source_sha256": {
+    "__init__.py": "0fab3d2b418dc9be57d53a67ca62876928ffa090837f9a93c1f73712928bb5b8",
+    "_gridmap.py": "300b53167819b60238631154bfc92e2c52c5effdf964acfff9adc0c875b912f2",
+    "aes.py": "25c464ce8c883c6c3a585d3211304cc4b362a28e98e90ec6e7d6401c7aa72a77",
+    "agents.py": "e69aa4de1670f2b133a3c8b82ee11a3fde79e8ad4e34ec873cd7111abcc48d7c",
+    "coverage.py": "ba6e769a63aae9e0c15354bad724f0e1f502d73ac1483f4359118c0403b06de3",
+    "environments\\__init__.py": "973f7954301c66fa041c91eb4288ce84421591232b951cd78a5ebbe0bf7333c0",
+    "environments\\maze_custom_v1.py": "15ce43aad4581b626720ef35f90ea77e7e01b462833c3984ab17e5c45cd35a30",
+    "maze.py": "c4c9fccc0e10f5f5fd3a501666ec7e32e9b81c93d802711c9535399e17a19ed7",
+    "networks.py": "56816471ba85e1d3b96e905e93f61ade31ef6e01397f3821e449cb0c404f15ad",
+    "replay.py": "3231d868bc03cb692b50ef518f1bf4a578c29867796e607a613fa719507c564c",
+    "tracking.py": "e0f46076474072aa6a415f0c910b17ae051a1383e6221fa6ded02b6de74e6e0d",
+    "training.py": "455e000061c0d0bb37301dad95319e93b9c425c9a371ed3cbd021fbc893c2682",
+    "visits.py": "3d8cf94476bf937adf92316ad43f4f38f9bda3816adda2aa5bb97727b679d0eb"
+  },
+  "visit_history": {
+    "file": "visited_cells.npy",
+    "grid_shape": [
+      100,
+      100
+    ],
+    "encoding": "cell_id = y * width + x; one post-action visit per step"
+  }
+}

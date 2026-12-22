@@ -3,7 +3,7 @@ agent:
   _target_: dac_aes.agents.DACDynamicAlphaBeta
   config: ${training}
   temperature: 1.0
-  target_entropy: -2.0
+  target_entropy: -2.0  # Lower bound on the clipped policy/replay mixture entropy.
   control_coefficient: -4.0
   alpha_regularization: 0.001
   ratio_epsilon: 0.000001

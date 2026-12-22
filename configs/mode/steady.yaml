@@ -1,0 +1,3 @@
+name: steady
+door_drift: false
+target_mode: fixed

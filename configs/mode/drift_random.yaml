@@ -1,0 +1,3 @@
+name: drift_random
+door_drift: true
+target_mode: episode

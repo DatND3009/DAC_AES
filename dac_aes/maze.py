@@ -14,15 +14,22 @@ class DacMaze(gym.Env):
     OPENINGS = ((15.0, 25.0), (75.0, 85.0))
     layout = "dac_four_rooms"
 
-    def __init__(self, *, episode_length=1000):
+    def __init__(self, *, episode_length=1000, door_drift=False):
         super().__init__()
         if episode_length < 1:
             raise ValueError("episode_length must be positive")
+        if door_drift:
+            raise ValueError("Use MazeCustomV1 or DacHalfMaze for moving doors")
         self.episode_length = episode_length
         self.action_space = gym.spaces.Box(-1.0, 1.0, shape=(2,), dtype=np.float32)
         self.observation_space = gym.spaces.Box(0.0, 100.0, shape=(2,), dtype=np.float32)
 
-        # Exact GME_NP_pure constructor from the DAC repository: (row, column).
+        self._set_grid(self.OPENINGS)
+        self.steps = self._elapsed = 0
+        self._last_room = 0
+
+    def _set_grid(self, openings):
+        # Exact GME_NP_pure geometry; subclasses can select the doorway intervals.
         grid = GridMap2D(100, 100, outOfBoundValue=0)
         grid.valueStartingBlock = grid.valueEndingBlock = 0
         grid.valueNormalBlock = grid.valueObstacleBlock = 0
@@ -30,7 +37,7 @@ class DacMaze(gym.Env):
         grid.set_starting_block((0, 0))
         for i in range(5):
             for j in range(100):
-                if not (15 <= j < 25 or 75 <= j < 85):
+                if not any(low <= j < high for low, high in openings):
                     grid.add_obstacle((48 + i, j))
                     grid.add_obstacle((j, 48 + i))
         self._grid = GridMapEnv(name="DAC pure exploration", gridMap=grid)
@@ -38,8 +45,6 @@ class DacMaze(gym.Env):
         self.obstacle_mask = np.zeros((100, 100), dtype=bool)
         for row, column in grid.obstacleIndices:
             self.obstacle_mask[row, column] = True
-        self.steps = self._elapsed = 0
-        self._last_room = 0
 
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)

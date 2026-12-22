@@ -1,6 +1,9 @@
 import json
 import random
 import sys
+from contextlib import nullcontext
+import hashlib
+from pathlib import Path
 
 import gymnasium
 import numpy as np
@@ -10,6 +13,8 @@ from omegaconf import OmegaConf
 
 from .replay import ReplayBuffer
 from .tracking import log_metrics, start_run, upload_and_prune
+from .visits import record_visits
+from .coverage import Coverage
 
 
 def train(cfg, output):
@@ -20,12 +25,12 @@ def train(cfg, output):
             run.define_metric("env_step")
             for prefix in ("train", "exploration", "aes"):
                 run.define_metric(f"{prefix}/*", step_metric="env_step")
-        train_maze(cfg, output, run)
+        train_environment(cfg, output, run)
         if run is not None:
             upload_and_prune(run, output, cfg.wandb_cfg)
 
 
-def train_maze(cfg, output, run):
+def train_environment(cfg, output, run):
     tr = cfg.training
     if min(tr.total_steps, tr.buffer_size, tr.batch_size, tr.log_every) < 1:
         raise ValueError("Training steps, buffer, batch size and frequencies must be positive")
@@ -39,68 +44,114 @@ def train_maze(cfg, output, run):
     if device.type == "cpu":
         torch.set_num_threads(tr.cpu_threads)
 
-    env = instantiate(cfg.env, **({"door_drift": True} if cfg.drift.enabled else {}))
-    state, _ = env.reset(seed=cfg.seed)
+    env = instantiate(cfg.env)
+    state, reset_info = env.reset(seed=cfg.seed)
     env.action_space.seed(cfg.seed)
-    size = np.array([env.WIDTH, env.HEIGHT], dtype=np.float32)
-    agent = instantiate(cfg.variant.agent, device=device)
-    replay = ReplayBuffer(tr.buffer_size, cfg.seed, device)
+    if (not isinstance(env.observation_space, gymnasium.spaces.Box)
+            or not isinstance(env.action_space, gymnasium.spaces.Box)
+            or len(env.observation_space.shape) != 1 or len(env.action_space.shape) != 1):
+        raise ValueError("Current agents require flat continuous observation/action spaces")
+    observation_dim, action_dim = env.observation_space.shape[0], env.action_space.shape[0]
+    if not (np.all(env.action_space.low == -1) and np.all(env.action_space.high == 1)):
+        raise ValueError("Current policies require action bounds [-1, 1]; use an action-rescaling wrapper")
+    agent_config = OmegaConf.merge(OmegaConf.to_container(tr, resolve=True),
+                                  {"observation_dim": observation_dim, "action_dim": action_dim})
+    agent_spec = OmegaConf.create(OmegaConf.to_container(cfg.variant.agent, resolve=True))
+    agent_spec.config = agent_config
+    agent = instantiate(agent_spec, device=device)
+    replay = ReplayBuffer(tr.buffer_size, cfg.seed, device, observation_dim, action_dim)
+    coverage = Coverage(env, tr.total_steps)
 
     output.mkdir(parents=True, exist_ok=False)
     metadata = {"config": OmegaConf.to_container(cfg, resolve=True), "device": str(device),
                 "python": sys.version.split()[0], "gymnasium": gymnasium.__version__,
                 "torch": torch.__version__, "numpy": np.__version__,
-                "layout": env.layout, "observation_transform": "identity",
-                "implementation": "pytorch_port"}
+                "layout": getattr(env, "layout", type(env).__name__), "observation_transform": "identity",
+                "implementation": "pytorch_port",
+                "observation_dim": observation_dim, "action_dim": action_dim,
+                "critic_convention": "reward_divided_by_beta" if getattr(agent, "reward_normalized", False)
+                                     else "beta_times_entropy",
+                "source_sha256": {str(p.relative_to(Path(__file__).parent)): hashlib.sha256(p.read_bytes()).hexdigest()
+                                  for p in sorted(Path(__file__).parent.rglob("*.py"))}}
+    if coverage.enabled:
+        metadata["visit_history"] = {"file": "visited_cells.npy", "grid_shape": list(coverage.shape),
+                                     "encoding": "cell_id = y * width + x; one post-action visit per step"}
     if run is not None:
         metadata["wandb_run_id"] = run.id
     (output / "run.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
-    print(f"{cfg.drift.name}/{cfg.variant.name}, seed={cfg.seed}, device={device}", flush=True)
+    print(f"{cfg.mode.name}/{cfg.variant.name}, seed={cfg.seed}, device={device}", flush=True)
 
-    phase_starts = [0]
-    if cfg.drift.enabled:
-        phase_starts.extend(s for s in env.drift_steps if s < tr.total_steps)
-    counts = np.zeros((int(env.HEIGHT), int(env.WIDTH)), dtype=np.int64)
-    phases = np.zeros((len(phase_starts), *counts.shape), dtype=np.int64)
-    first_crossing = [None] * len(phase_starts)
-    snapshots = set(tr.heatmap_steps) | set(phase_starts[1:]) | {tr.total_steps}
+    snapshots = set(tr.heatmap_steps) | set(coverage.phase_starts[1:]) | {tr.total_steps}
+    total_reward = episode_reward = 0.0
+    episode_length = completed_episodes = 0
+    target_hits = np.zeros(len(getattr(env, "target_cells", [])), dtype=int)
 
-    with (output / "coverage.jsonl").open("w", encoding="utf-8") as log:
+    def write_episode(log, step, event, **values):
+        log.write(json.dumps({"step": step, "event": event, **values}) + "\n")
+        log.flush()
+
+    with (
+        (record_visits(output / "visited_cells.npy", tr.total_steps, coverage.shape)
+         if coverage.enabled else nullcontext(None)) as visits,
+        (output / "coverage.jsonl").open("w", encoding="utf-8") as log,
+        (output / "episodes.jsonl").open("w", encoding="utf-8") as episode_log,
+        (output / "events.jsonl").open("w", encoding="utf-8") as event_log,
+    ):
+        write_episode(episode_log, 0, "start", **reset_info)
         for step in range(1, tr.total_steps + 1):
             # The upstream maze exposes raw (x, y); no extra rescaling is applied.
             action = env.action_space.sample() if step <= tr.learning_starts else agent.action(state)
             next_state, reward, terminated, truncated, info = env.step(action)
             replay.add(state, action, reward, next_state, terminated)
 
-            phase = "ABC".index(info["door"])
-            x, y = np.minimum(next_state.astype(int), size.astype(int) - 1)
-            counts[y, x] += 1
-            phases[phase, y, x] += 1
-            if info["crossed_door"] and first_crossing[phase] is None:
-                first_crossing[phase] = step - phase_starts[phase]
+            cell = coverage.record(next_state, info, step)
+            if visits is not None:
+                visits[step - 1] = cell
+            total_reward += reward
+            episode_reward += reward
+            episode_length += 1
+            hit = info.get("target_hit", -1)
+            if hit >= 0:
+                target_hits[hit] += 1
+                event_log.write(json.dumps({"step": step, "target": hit, "reward": reward}) + "\n")
 
-            state = env.reset()[0] if terminated or truncated else next_state
+            state = next_state
+            if terminated or truncated:
+                completed_episodes += 1
+                write_episode(episode_log, step, "end", episode=completed_episodes - 1,
+                              length=episode_length, episode_return=episode_reward,
+                              unique_targets=info.get("unique_targets", 0))
+                episode_reward = 0.0
+                episode_length = 0
+                if step < tr.total_steps:
+                    state, reset_info = env.reset()
+                    write_episode(episode_log, step, "start", **reset_info)
             if step > tr.learning_starts:
                 agent.update(replay.sample(tr.batch_size), step - 1)
             if step % tr.log_every == 0 or step in snapshots:
-                row = {"step": step, "door": info["door"], "visited_cells": int(np.count_nonzero(counts)),
-                       "phase_cells": int(np.count_nonzero(phases[phase])),
-                       "first_crossing_steps": first_crossing[phase], **agent.metrics()}
+                row = {"step": step, **coverage.metrics(info), "total_reward": total_reward,
+                       "completed_episodes": completed_episodes, **agent.metrics()}
+                row.update({f"target_{i}_hits": int(value) for i, value in enumerate(target_hits)})
                 log.write(json.dumps(row, allow_nan=False) + "\n")
+                if visits is not None:
+                    visits.flush()
+                event_log.flush()
                 log.flush()
                 if run is not None:
                     log_metrics(run, row)
-                print(f"step={step} door={row['door']} cells={row['visited_cells']} "
+                print(f"step={step} cells={row.get('visited_cells', '-')} reward={total_reward:g} "
                       f"temperature={row['temperature']:.5g}", flush=True)
             if step in snapshots:
-                np.savez_compressed(output / f"visits_{step:06d}.npz", cumulative=counts, per_phase=phases)
+                coverage.snapshot(output / f"visits_{step:06d}.npz")
 
-    summary = {"total_steps": tr.total_steps, "visited_cells": int(np.count_nonzero(counts)), "phases": []}
-    for i, (start, stop) in enumerate(zip(phase_starts, phase_starts[1:] + [tr.total_steps])):
-        summary["phases"].append({"door": "ABC"[i], "start": start, "stop": stop,
-                                  "visited_cells": int(np.count_nonzero(phases[i])),
-                                  "first_crossing_steps": first_crossing[i]})
+    summary = {"total_steps": tr.total_steps, "total_reward": total_reward,
+               "completed_episodes": completed_episodes, "target_hits": target_hits.tolist(),
+               **coverage.summary(tr.total_steps)}
     torch.save(agent.actor.state_dict(), output / "actor.pt")
     (output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     env.close()
     print(f"Results: {output}")
+
+
+# Compatibility for callers of the earlier maze-only training entry point.
+train_maze = train_environment

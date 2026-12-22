@@ -34,9 +34,11 @@ class ActorCritic:
 
     def __init__(self, config, device, scheduler):
         self.device, self.config = device, config
-        self.actor = self.actor_type(config.hidden_dim).to(device)
-        self.q1 = ActionValue(config.hidden_dim).to(device)
-        self.q2 = ActionValue(config.hidden_dim).to(device)
+        self.observation_dim = getattr(config, "observation_dim", 2)
+        self.action_dim = getattr(config, "action_dim", 2)
+        self.actor = self.actor_type(config.hidden_dim, self.observation_dim, self.action_dim).to(device)
+        self.q1 = ActionValue(config.hidden_dim, self.observation_dim, self.action_dim).to(device)
+        self.q2 = ActionValue(config.hidden_dim, self.observation_dim, self.action_dim).to(device)
         self.actor_opt = torch.optim.Adam(self.actor.parameters(), lr=config.policy_lr)
         self.q_opt = torch.optim.Adam([*self.q1.parameters(), *self.q2.parameters()], lr=config.q_lr)
         self.aes = scheduler
@@ -44,7 +46,7 @@ class ActorCritic:
 
     @torch.no_grad()
     def action(self, state):
-        action, _ = self.actor.sample(torch.as_tensor(state, device=self.device).unsqueeze(0))
+        action, _ = self.actor.sample(torch.as_tensor(state, dtype=torch.float32, device=self.device).unsqueeze(0))
         return action[0].cpu().numpy()
 
     @staticmethod
@@ -122,10 +124,10 @@ class SAC_2018(ActorCritic):
         super().__init__(config, device, scheduler=None)
         self.reward_scale = reward_scale
         self.temperature = 1.0
-        self.value = mlp(2, 1, config.hidden_dim).to(device)
+        self.value = mlp(self.observation_dim, 1, config.hidden_dim).to(device)
         # Upstream creates target V separately and calls its Polyak op once
         # in _init_training, rather than making a hard copy of online V.
-        self.value_target = mlp(2, 1, config.hidden_dim).to(device).requires_grad_(False)
+        self.value_target = mlp(self.observation_dim, 1, config.hidden_dim).to(device).requires_grad_(False)
         self.value_opt = torch.optim.Adam(self.value.parameters(), lr=config.q_lr)
         soft_update(self.value, self.value_target, config.tau)
 
@@ -154,9 +156,10 @@ class SAC_2018(ActorCritic):
 
 
 class DAC(ActorCritic):
-    """Fixed-mixture DAC with a min-Q actor, following the paper's description."""
+    """Fixed-mixture DAC in reward/beta units, with the paper's min-Q actor."""
 
     actor_type = DACActor
+    reward_normalized = True
 
     def __init__(self, config, device, mix_weight, temperature, scheduler=None, ratio_epsilon=1e-6):
         if not 0 < mix_weight < 1 or temperature <= 0:
@@ -167,11 +170,11 @@ class DAC(ActorCritic):
         self.rho = mix_weight
         self.ratio_epsilon = ratio_epsilon
         self.temperature = self.aes.value if self.aes is not None else temperature
-        self.value = mlp(2, 1, config.hidden_dim).to(device)
+        self.value = mlp(self.observation_dim, 1, config.hidden_dim).to(device)
         # The published DAC code initializes target V independently, then runs
         # one Polyak update at initialization (SAC v2 instead uses a hard copy).
-        self.value_target = mlp(2, 1, config.hidden_dim).to(device).requires_grad_(False)
-        self.ratio = ActionValue(config.hidden_dim).to(device)
+        self.value_target = mlp(self.observation_dim, 1, config.hidden_dim).to(device).requires_grad_(False)
+        self.ratio = ActionValue(config.hidden_dim, self.observation_dim, self.action_dim).to(device)
         self.value_opt = torch.optim.Adam(self.value.parameters(), lr=config.q_lr)
         self.ratio_opt = torch.optim.Adam(self.ratio.parameters(), lr=config.q_lr)
         soft_update(self.value, self.value_target, self.config.tau)
@@ -182,16 +185,25 @@ class DAC(ActorCritic):
     def log_ratio(self, state, action):
         return self.ratio_probability(state, action).log()
 
-    def temperature_updates(self, log_pi):
+    def temperature_updates(self, mixture_entropy):
         return []
+
+    @property
+    def entropy_weight(self):
+        return 1.0 if self.reward_normalized else self.temperature
+
+    def scaled_reward(self, reward):
+        return reward / self.temperature if self.reward_normalized else reward
 
     def update(self, batch, step):
         state, action, reward, next_state, done = batch
         with torch.no_grad():
-            target = reward + (1 - done) * self.config.gamma * self.value_target(next_state)
+            target = self.scaled_reward(reward) + (1 - done) * self.config.gamma * self.value_target(next_state)
         q1, q2 = self.q1(state, action), self.q2(state, action)
         if self.aes is not None:
             self.temperature = self.aes.update(torch.cat((q1.detach() - target, q2.detach() - target)))
+            with torch.no_grad():
+                target = self.scaled_reward(reward) + (1 - done) * self.config.gamma * self.value_target(next_state)
         critic_loss = self.critic_loss(q1, q2, target)
 
         # The upstream TF graph shares this policy sample across all losses.
@@ -209,14 +221,14 @@ class DAC(ActorCritic):
             surprise_replay = log_ratio_replay - math.log(self.rho) - self.actor.log_prob(state, action)
             action_dim = action.shape[-1]
             entropy = self.rho * surprise_pi + (1 - self.rho) * surprise_replay.clamp(-action_dim, action_dim)
-            value_target = torch.minimum(q1_pi, q2_pi) + self.temperature * entropy
+            value_target = torch.minimum(q1_pi, q2_pi) + self.entropy_weight * entropy
         value_loss = 0.5 * F.mse_loss(self.value(state), value_target)
         # The paper specifies clipped double Q for the actor as well as V.
-        actor_loss = (self.temperature * self.rho * (log_pi - log_ratio_pi)
+        actor_loss = (self.entropy_weight * self.rho * (log_pi - log_ratio_pi)
                       - torch.minimum(q1_pi, q2_pi)).mean()
         updates = [(self.q_opt, critic_loss), (self.actor_opt, actor_loss),
                    (self.value_opt, value_loss), (self.ratio_opt, ratio_loss)]
-        updates.extend(self.temperature_updates(log_pi))
+        updates.extend(self.temperature_updates(entropy))
         optimize_all(updates)
         soft_update(self.value, self.value_target, self.config.tau)
         self.losses = {"critic_loss": critic_loss.detach(), "actor_loss": actor_loss.detach(),
@@ -241,7 +253,7 @@ class DACDynamicAlpha(DAC):
                          ratio_epsilon=ratio_epsilon)
         self.control_coefficient = control_coefficient
         self.alpha_regularization = alpha_regularization
-        self.alpha_network = mlp(2, 1, config.hidden_dim).to(device)
+        self.alpha_network = mlp(self.observation_dim, 1, config.hidden_dim).to(device)
         self.alpha_opt = torch.optim.Adam(self.alpha_network.parameters(), lr=config.policy_lr)
 
     def mixture_alpha(self, state):
@@ -253,7 +265,7 @@ class DACDynamicAlpha(DAC):
         log_alpha = alpha.log()
         policy_surprise = log_ratio_pi.detach() - log_alpha - log_pi.detach()
         replay_surprise = log_ratio_replay.detach() - log_alpha - log_pi_replay.detach()
-        entropy = alpha * policy_surprise + (1 - alpha) * replay_surprise.clamp(-2, 2)
+        entropy = alpha * policy_surprise + (1 - alpha) * replay_surprise.clamp(-self.action_dim, self.action_dim)
         return (entropy - alpha * self.control_coefficient).mean()
 
     def update(self, batch, step):
@@ -261,7 +273,7 @@ class DACDynamicAlpha(DAC):
         alpha = self.mixture_alpha(state)
         rho = alpha.detach()
         with torch.no_grad():
-            target = reward + (1 - done) * self.config.gamma * self.value_target(next_state)
+            target = self.scaled_reward(reward) + (1 - done) * self.config.gamma * self.value_target(next_state)
         critic_loss = self.critic_loss(self.q1(state, action), self.q2(state, action), target)
         new_action, log_pi = self.actor.sample(state)
         ratio_pi = self.ratio_probability(state, new_action)
@@ -273,17 +285,17 @@ class DACDynamicAlpha(DAC):
             log_pi_replay = self.actor.log_prob(state, action)
             surprise_pi = log_ratio_pi - rho.log() - log_pi
             surprise_replay = log_ratio_replay - rho.log() - log_pi_replay
-            entropy = rho * surprise_pi + (1 - rho) * surprise_replay.clamp(-2, 2)
-            value_target = torch.minimum(q1_pi, q2_pi) + self.temperature * entropy
+            entropy = rho * surprise_pi + (1 - rho) * surprise_replay.clamp(-self.action_dim, self.action_dim)
+            value_target = torch.minimum(q1_pi, q2_pi) + self.entropy_weight * entropy
         value_loss = 0.5 * F.mse_loss(self.value(state), value_target)
-        actor_loss = (self.temperature * rho * (log_pi - log_ratio_pi)
+        actor_loss = (self.entropy_weight * rho * (log_pi - log_ratio_pi)
                       - torch.minimum(q1_pi, q2_pi)).mean()
         alpha_loss = self.alpha_objective(alpha, log_ratio_pi, log_pi, log_ratio_replay, log_pi_replay)
         alpha_reg = 0.5 * self.alpha_regularization * sum(p.square().sum() for p in self.alpha_network.parameters())
         updates = [(self.q_opt, critic_loss), (self.actor_opt, actor_loss),
                    (self.value_opt, value_loss), (self.ratio_opt, ratio_loss),
                    (self.alpha_opt, alpha_loss + alpha_reg)]
-        updates.extend(self.temperature_updates(log_pi))
+        updates.extend(self.temperature_updates(entropy))
         optimize_all(updates)
         soft_update(self.value, self.value_target, self.config.tau)
         self.losses = {"critic_loss": critic_loss.detach(), "actor_loss": actor_loss.detach(),
@@ -298,11 +310,13 @@ class DACDynamicAlpha(DAC):
 
 
 class DACDynamicBeta(DAC):
-    """DAC with fixed mixture alpha and SAC-style automatic entropy beta.
+    """DAC with fixed mixture alpha and automatic beta targeting mixture entropy.
 
-    The controller targets policy action entropy E[-log pi], as in SAC,
-    rather than DAC's mixed policy/replay entropy. This is a new variant.
+    The controller uses the same clipped policy/replay entropy estimate as
+    the value target. target_entropy is a lower bound on this estimate.
     """
+
+    reward_normalized = False
 
     def __init__(self, config, device, mix_weight=0.5, temperature=1.0,
                  target_entropy=-2.0, ratio_epsilon=1e-6):
@@ -315,10 +329,10 @@ class DACDynamicBeta(DAC):
         self.log_temperature = torch.tensor([math.log(temperature)], device=device, requires_grad=True)
         self.temperature_opt = torch.optim.Adam([self.log_temperature], lr=config.policy_lr)
 
-    def temperature_updates(self, log_pi):
-        # SAC's log-temperature objective; detach prevents changing the actor
-        # through this loss. target_entropy uses the signed SAC convention.
-        loss = -(self.log_temperature * (log_pi.detach() + self.target_entropy)).mean()
+    def temperature_updates(self, mixture_entropy):
+        # Gradient w.r.t. log(beta) is H_mix - H_target: an entropy deficit
+        # increases beta. Detach keeps this loss from updating other networks.
+        loss = (self.log_temperature * (mixture_entropy.detach() - self.target_entropy)).mean()
         self._temperature_loss = loss.detach()
         return [(self.temperature_opt, loss)]
 
@@ -332,7 +346,9 @@ class DACDynamicBeta(DAC):
 
 
 class DACDynamicAlphaBeta(DACDynamicAlpha):
-    """State-dependent DAC alpha plus SAC-style automatic beta."""
+    """State-dependent DAC alpha plus automatic beta targeting mixture entropy."""
+
+    reward_normalized = False
 
     def __init__(self, config, device, temperature=1.0, target_entropy=-2.0,
                  control_coefficient=-4.0, alpha_regularization=1e-3, ratio_epsilon=1e-6):
@@ -346,8 +362,8 @@ class DACDynamicAlphaBeta(DACDynamicAlpha):
         self.log_temperature = torch.tensor([math.log(temperature)], device=device, requires_grad=True)
         self.temperature_opt = torch.optim.Adam([self.log_temperature], lr=config.policy_lr)
 
-    def temperature_updates(self, log_pi):
-        return DACDynamicBeta.temperature_updates(self, log_pi)
+    def temperature_updates(self, mixture_entropy):
+        return DACDynamicBeta.temperature_updates(self, mixture_entropy)
 
     def update(self, batch, step):
         super().update(batch, step)

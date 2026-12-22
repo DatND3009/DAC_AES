@@ -1,0 +1,6 @@
+_target_: dac_aes.environments.MazeCustomV1
+episode_length: 1000
+door_drift: ${mode.door_drift}
+target_mode: ${mode.target_mode}
+drift_steps: [50000, 100000]
+fixed_targets: [[25, 25], [75, 25], [25, 75]]

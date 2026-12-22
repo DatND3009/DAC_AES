@@ -3,10 +3,10 @@ import torch
 
 
 class ReplayBuffer:
-    def __init__(self, capacity, seed, device):
+    def __init__(self, capacity, seed, device, observation_dim=2, action_dim=2):
         self.capacity, self.device = capacity, device
         self.arrays = tuple(np.empty((capacity, width), dtype=np.float32)
-                            for width in (2, 2, 1, 2, 1))
+                            for width in (observation_dim, action_dim, 1, observation_dim, 1))
         self.rng = np.random.default_rng(seed)
         self.position = self.size = 0
 

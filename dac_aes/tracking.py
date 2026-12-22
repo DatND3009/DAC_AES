@@ -28,11 +28,13 @@ def start_run(cfg):
 def log_metrics(run, row):
     pairs = {
         "env_step": row["step"],
-        "exploration/visited_cells": row["visited_cells"],
-        "exploration/phase_cells": row["phase_cells"],
-        "exploration/door_index": "ABC".index(row["door"]) + 1,
     }
-    if row["first_crossing_steps"] is not None:
+    for name in ("visited_cells", "phase_cells"):
+        if name in row:
+            pairs[f"exploration/{name}"] = row[name]
+    if row.get("door") in ("A", "B", "C"):
+        pairs["exploration/door_index"] = "ABC".index(row["door"]) + 1
+    if row.get("first_crossing_steps") is not None:
         pairs["exploration/first_crossing_steps"] = row["first_crossing_steps"]
     for name, value in row.items():
         if name not in {"step", "visited_cells", "phase_cells", "door", "first_crossing_steps"}:
@@ -47,6 +49,9 @@ def upload_and_prune(run, output, settings):
     artifact = wandb.Artifact(collection, type=ARTIFACT_TYPE)
     for filename in ("run.json", "summary.json", "coverage.jsonl", "actor.pt"):
         artifact.add_file(str(output / filename))
+    for filename in ("visited_cells.npy", "episodes.jsonl", "events.jsonl"):
+        if (output / filename).exists():
+            artifact.add_file(str(output / filename))
     for snapshot in sorted(output.glob("visits_*.npz")):
         artifact.add_file(str(snapshot))
 

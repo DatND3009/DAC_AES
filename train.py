@@ -9,7 +9,7 @@ from dac_aes.training import train
 
 @hydra.main(version_base="1.3", config_path="configs", config_name="config")
 def main(cfg: DictConfig):
-    output = Path(to_absolute_path(cfg.output_dir)) / cfg.drift.name / cfg.variant.name / f"seed_{cfg.seed}"
+    output = Path(to_absolute_path(cfg.output_dir)) / cfg.mode.name / cfg.variant.name / f"seed_{cfg.seed}"
     train(cfg, output)
 
 

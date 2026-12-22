@@ -1,0 +1,12 @@
+defaults:
+  - config
+  - override env: maze_custom_v1
+  - override mode: steady
+  - _self_
+
+output_dir: results/maze_custom_v1
+training:
+  total_steps: 150000
+  heatmap_steps: [5000, 50000, 100000, 150000]
+wandb_cfg:
+  group: maze_custom_v1_${mode.name}

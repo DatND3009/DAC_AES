@@ -22,19 +22,19 @@ def mlp(inputs, outputs, width):
 
 
 class ActionValue(nn.Module):
-    def __init__(self, width):
+    def __init__(self, width, observation_dim=2, action_dim=2):
         super().__init__()
-        self.model = mlp(4, 1, width)
+        self.model = mlp(observation_dim + action_dim, 1, width)
 
     def forward(self, state, action):
         return self.model(torch.cat((state, action), dim=-1))
 
 
 class Actor(nn.Module):
-    def __init__(self, width):
+    def __init__(self, width, observation_dim=2, action_dim=2):
         super().__init__()
         # Both upstream policies split one linear output into mean/log std.
-        self.model = mlp(2, 4, width)
+        self.model = mlp(observation_dim, 2 * action_dim, width)
 
     def distribution(self, state):
         mean, log_std = self.model(state).chunk(2, dim=-1)

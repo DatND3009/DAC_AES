@@ -5,3 +5,5 @@ results/
 
 *.ipynb
 *.xlsx
+
+/kaggle/

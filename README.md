@@ -1,82 +1,72 @@
 # DAC_AES
 
-Thí nghiệm pure exploration trên **maze DAC gốc đủ 4 phòng, 100 × 100**.
-Đợt hiện tại chỉ chạy **steady**, so sánh **SAC v2** và **DAC**, mỗi mô hình
-5 seed ghép cặp **42–46**: tổng cộng **10 run**, 300.000 bước/run.
+Current experiment: **maze custom v1**, 3 hidden sparse targets in the start
+room and its two neighboring rooms, with three target/door modes.
 
-Maze được khôi phục từ `GME_NP_pure` trong bytecode môi trường do tác giả
-DAC công bố. Tường và cửa dùng đúng chỉ số của tác giả, không còn lấy xấp xỉ
-nửa dưới từ hình. State/action liên tục, bắt đầu ở (0.5, 0.5), reward luôn
-bằng 0 và reset vị trí mỗi 1.000 bước. Adapter Gymnasium gọi trực tiếp core
-GridMap cho chuyển động, va chạm, làm tròn giao điểm lưới và reset.
+**54 runs = 3 agents × 3 modes × 6 paired seeds**, 150,000 steps per run.
+Agents: SAC v2, DAC (alpha 0.5, beta 1), DAC dynamic beta (alpha 0.5).
 
-## Chạy local
+![Maze custom v1](docs/maze_custom_v1.png)
 
-Dùng Python của `../.venv` dùng chung với SAC_AES:
+## Run
 
 ```powershell
-& ..\.venv\Scripts\python.exe train.py drift=steady variant=sac seed=42
-& ..\.venv\Scripts\python.exe train.py drift=steady variant=dac seed=42
-& ..\.venv\Scripts\python.exe train.py -m drift=steady variant=sac,dac seed=42,43,44,45,46
+& ..\.venv\Scripts\python.exe train.py --config-name custom_v1 mode=steady variant=sac seed=42
+& ..\.venv\Scripts\python.exe train.py --config-name custom_v1 mode=drift_random variant=dac seed=42
+& ..\.venv\Scripts\python.exe train.py --config-name custom_v1 mode=drift_fixed variant=dac_dynamic_beta seed=42
 ```
 
-Lệnh cuối chạy cả 10 run tuần tự. Thêm `wandb_cfg.mode=disabled` để chạy
-chỉ với file local, hoặc `wandb_cfg.mode=offline` để lưu W&B offline.
-Run directory đã tồn tại sẽ báo lỗi. Đổi `output_dir=results_luot_2`
-nếu cần chạy một đợt khác.
+Add `wandb_cfg.mode=disabled` for local-only output. Existing run directories
+are not overwritten. Kaggle: use `kaggle/dac-aes.ipynb`, enabling exactly one
+of nine sessions; each session runs six seeds sequentially. Run names are
+maze_197–maze_250. The spreadsheet tab `Maze custom v1` and
+`experiments/maze_custom_v1.json` list the same runs.
 
-## Kaggle
+## Environment and rewards
 
-Dùng [kaggle.ipynb](kaggle.ipynb). Có 10 dòng lệnh: SAC v2 và DAC, mỗi
-mô hình seed 42–46, tất cả steady. Giữ một dòng `!python` hoạt động và
-comment chín dòng còn lại bằng `#`, mỗi phiên Kaggle chạy một run.
+- `steady`: fixed targets, fixed doors.
+- `drift_random`: new hidden targets each episode, doors A→B→A at 50k/100k.
+- `drift_fixed`: fixed targets throughout training, same door drift.
 
-Bật Internet, cấp quyền secret `WANDB_API_KEY` và đẩy code mới lên GitHub
-trước khi chạy. Log nằm trong project `DAC_AES`, group `maze4_steady`.
+Reward is +1 when entering a target cell, 0 while staying, and +1 again on
+re-entry. Episodes last 1,000 steps; reward does not end an episode.
+The agent observes only `(x,y)`. See [the full protocol and session table](docs/maze_custom_v1.md).
 
-## Thuật toán và thiết lập
+## Project structure
 
-- SAC v2: hai Q online, hai Q target, **không có V**; tự học temperature với
-  target entropy -2. Mỗi bước học cập nhật actor một lần, không dùng lịch
-  trễ/lặp từ AES. Đối chiếu repo Softlearning chính thức, commit
-  `a2fd8074058e9e0fdfee490ee154396b63e47eba`.
-- DAC: Q1/Q2, V/V target và ratio network; hệ số trộn 0.5, temperature 1.0.
-  Actor và V target dùng min(Q1,Q2); V target có thêm entropy hỗn hợp
-  policy/replay, clip phần replay trong [-2,2]. Nguồn là repo tác giả
-  `seungyulhan/dac`, commit `3595d8724ac47486812c7067bce3459f65268af7`;
-  actor đã đổi từ Q1 trong repo sang min(Q1,Q2) theo mô tả của paper.
-  Ratio được clamp vào [1e-6, 1-1e-6] trước mọi phép log.
-- Đây là bản port PyTorch của các phép cập nhật upstream. Hai policy dùng
-  Gaussian tanh, log std clip [-20,2], hai tầng ReLU 256.
-- Chung: gamma 0.999, tau 0.005, Adam 3e-4, batch 256, replay 1e6,
-  warm-up 1.000 bước uniform. Mạng nhận raw (x,y). Episode hết thời gian
-  vẫn bootstrap từ quan sát cuối trước reset.
+- `dac_aes/environments/`: custom environments; `dac_aes/maze.py` retains
+  the original DAC maze and legacy half-maze API.
+- `configs/env/`: environment selection and parameters, independently of agents.
+- `configs/mode/`: target resampling and door-drift combinations.
+- `configs/variant/`: SAC/DAC variants. Actor, critics and replay infer flat
+  observation/action dimensions from the environment. Policies currently require
+  continuous actions in [-1,1]; other bounds need a rescaling wrapper.
+- `dac_aes/aes.py`: reusable TD-proxy entropy scheduler.
+- `dac_aes/coverage.py`: optional grid coverage diagnostics; the training loop
+  also supports vector environments without a spatial grid.
+- `dac_aes/visits.py`: reconstruct heatmaps from compact step-indexed visit histories.
+- `scripts/prepare_custom_v1.py`: regenerate the paired run manifest and Kaggle sessions.
 
-`configs/variant/*.yaml` khởi tạo model bằng Hydra `_target_`.
-Các profile AES vẫn được giữ cho công việc sau nhưng không nằm trong đợt 10 run.
-`drift=drift` vẫn trỏ đến môi trường nửa maze cũ; chưa thiết kế lại drift
-cho maze 4 phòng.
+```python
+from dac_aes.visits import heatmap_at
+run_dir = "results/maze_custom_v1/drift_fixed/dac/seed_42"
+heatmap = heatmap_at(run_dir, 123_456)
+window = heatmap_at(run_dir, 80_000, start_step=50_000)
+```
 
-## Kết quả và tracking
+## Original baseline
 
-Run mới ghi vào `results/dac_four_rooms/steady/<variant>/seed_<seed>/`,
-tách khỏi thư mục kết quả maze nửa trước đây.
+The original reward-zero 300k-step experiment remains available with the
+base config (`python train.py variant=dac drift=steady seed=42`). Its outputs
+stay under `results/dac_four_rooms/`. The existing spreadsheet tab containing
+180 baseline runs is preserved. See [the archived baseline notes](docs/baseline_maze.md).
 
-- `run.json`: cấu hình, phiên bản thư viện, layout và commit nguồn.
-- `coverage.jsonl`: số ô đã ghé, temperature, entropy ước lượng và loss.
-- `visits_*.npz`: histogram 100×100 tại 5k, 50k và 300k;
-  `cumulative[y,x]` là số lượt ghé toàn run,
-  `per_phase[0,y,x]` là histogram steady.
-- `summary.json`: coverage cuối và thời gian đến lần đầu qua một cửa.
-- `actor.pt`: trọng số actor cuối run; không phải checkpoint để resume toàn bộ training.
+## Verification
 
-Mỗi bước đếm vị trí sau action bằng floor rồi clip chỉ số ở biên.
-Không đếm thêm vị trí reset. Log/histogram chỉ lấy trajectory train,
-không chạy thêm evaluation episode. Trường `door=A` trong schema cũ biểu thị
-phase steady; cả bốn cửa của maze luôn mở cố định.
+```powershell
+& ..\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
 
-W&B dùng `env_step` làm trục ngang; `policy_entropy` là trung bình minibatch
-của `-log pi`, DAC có thêm `mixture_entropy`.
-Kết thúc run, artifact `<run_id>-results` chứa metadata, log, histogram và actor.
-Ở chế độ online, code chờ upload được commit rồi xóa các version cũ hơn
-trong đúng collection của run đó.
+Checks cover original GridMap behavior, hidden-target rewards and paired
+resampling, doorway connectivity and phase boundaries, critic/temperature
+losses, all nine campaign combinations, visit reconstruction, and notebook/manifest alignment.
