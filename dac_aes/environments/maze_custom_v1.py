@@ -1,5 +1,3 @@
-"""Three hidden sparse targets with optional episode-wise target and door drift."""
-
 import numpy as np
 
 from ..maze import DacMaze
@@ -7,6 +5,7 @@ from ..maze import DacMaze
 
 class MazeCustomV1(DacMaze):
     layout = "maze_custom_v1"
+    TARGET_ROOMS = (0, 1, 2)
     DOOR_LAYOUTS = (((15, 25), (75, 85)), ((30, 40), (60, 70)), ((15, 25), (75, 85)))
 
     def __init__(self, *, episode_length=1000, door_drift=False, target_mode="fixed",
@@ -16,25 +15,35 @@ class MazeCustomV1(DacMaze):
         if target_mode not in ("fixed", "episode"):
             raise ValueError("target_mode must be 'fixed' or 'episode'")
         self.drift_steps = tuple(int(step) for step in drift_steps)
-        if (len(self.drift_steps) != 2 or not 0 < self.drift_steps[0] < self.drift_steps[1]
+        if (not self.drift_steps or self.drift_steps[0] <= 0
+                or any(a >= b for a, b in zip(self.drift_steps, self.drift_steps[1:]))
                 or any(step % episode_length for step in self.drift_steps)):
-            raise ValueError("Two increasing drift steps must coincide with episode boundaries")
+            raise ValueError("Increasing positive drift steps must coincide with episode boundaries")
+        if type(self) is MazeCustomV1 and len(self.drift_steps) != 2:
+            raise ValueError("Maze custom v1 requires two door changes")
         super().__init__(episode_length=episode_length)
         self.door_drift = door_drift
         self.target_mode = target_mode
         raw_targets = np.asarray(fixed_targets)
-        if raw_targets.shape != (3, 2) or not np.equal(raw_targets, np.floor(raw_targets)).all():
-            raise ValueError("Expected three integer (x, y) target cells")
+        if (raw_targets.shape != (len(self.TARGET_ROOMS), 2)
+                or not np.equal(raw_targets, np.floor(raw_targets)).all()):
+            raise ValueError("Expected one integer (x, y) target cell per assigned room")
         self.fixed_targets = raw_targets.astype(int)
-        for cell, room in zip(self.fixed_targets, (0, 1, 2)):
+        for cell, room in zip(self.fixed_targets, self.TARGET_ROOMS):
             if not np.all((cell >= 0) & (cell < 100)) or self.room_at(cell + 0.5) != room:
-                raise ValueError("Targets must be in the start, right and upper rooms")
+                raise ValueError("Each target must be inside its assigned room")
         if np.any(np.all(self.fixed_targets == (0, 0), axis=1)):
             raise ValueError("A target cannot overlap the reset cell")
         self.target_cells = self.fixed_targets.copy()
         self.episode = -1
         self.phase = 0
         self._target_seed = 0
+
+    def _apply_phase(self, phase):
+        self._set_grid(self.DOOR_LAYOUTS[phase])
+
+    def _door_info(self):
+        return [list(pair) for pair in self.DOOR_LAYOUTS[self.phase]]
 
     def reset(self, *, seed=None, options=None):
         if seed is not None:
@@ -44,21 +53,21 @@ class MazeCustomV1(DacMaze):
         self.episode += 1
         phase = sum(self.steps >= step for step in self.drift_steps) if self.door_drift else 0
         if phase != self.phase:
-            self._set_grid(self.DOOR_LAYOUTS[phase])
+            self._apply_phase(phase)
         self.phase = phase
-        self.episode_target_hits = np.zeros(3, dtype=int)
+        self.episode_target_hits = np.zeros(len(self.TARGET_ROOMS), dtype=int)
         if self.target_mode == "episode":
             # Independent of actions, replay sampling, and algorithm RNG consumption.
             rng = np.random.default_rng(np.random.SeedSequence([self._target_seed, self.episode, 731]))
-            self.target_cells = rng.integers(5, 43, size=(3, 2))
-            self.target_cells[1, 0] += 53
-            self.target_cells[2, 1] += 53
+            self.target_cells = rng.integers(5, 43, size=(len(self.TARGET_ROOMS), 2))
+            for cell, room in zip(self.target_cells, self.TARGET_ROOMS):
+                cell += (53 * (room % 2), 53 * (room // 2))
         else:
             self.target_cells = self.fixed_targets.copy()
         state, info = super().reset(seed=seed, options=options)
         info.update(episode=self.episode, phase=self.phase,
                     target_cells=self.target_cells.tolist(),
-                    door_openings=[list(pair) for pair in self.DOOR_LAYOUTS[self.phase]])
+                    door_openings=self._door_info())
         return state, info
 
     def step(self, action):
@@ -71,6 +80,6 @@ class MazeCustomV1(DacMaze):
         hit = int(np.flatnonzero(entered)[0]) if entered.any() else -1
         if hit >= 0:
             self.episode_target_hits[hit] += 1
-        info.update(door="ABC"[self.phase], phase=self.phase, target_hit=hit,
+        info.update(door=chr(65 + self.phase), phase=self.phase, target_hit=hit,
                     unique_targets=int(np.count_nonzero(self.episode_target_hits)))
         return state, float(hit >= 0), terminated, truncated, info

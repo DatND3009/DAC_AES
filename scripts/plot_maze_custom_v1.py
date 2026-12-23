@@ -1,5 +1,3 @@
-"""Render the actual environment geometry, hidden targets and door schedules."""
-
 from pathlib import Path
 import sys
 

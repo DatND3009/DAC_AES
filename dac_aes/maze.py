@@ -1,5 +1,3 @@
-"""DAC's original four-room layout and the legacy half-maze drift experiment."""
-
 import gymnasium as gym
 import numpy as np
 
@@ -28,7 +26,8 @@ class DacMaze(gym.Env):
         self.steps = self._elapsed = 0
         self._last_room = 0
 
-    def _set_grid(self, openings):
+    def _set_grid(self, openings, *, vertical_openings=None):
+        vertical_openings = openings if vertical_openings is None else vertical_openings
         # Exact GME_NP_pure geometry; subclasses can select the doorway intervals.
         grid = GridMap2D(100, 100, outOfBoundValue=0)
         grid.valueStartingBlock = grid.valueEndingBlock = 0
@@ -39,6 +38,7 @@ class DacMaze(gym.Env):
             for j in range(100):
                 if not any(low <= j < high for low, high in openings):
                     grid.add_obstacle((48 + i, j))
+                if not any(low <= j < high for low, high in vertical_openings):
                     grid.add_obstacle((j, 48 + i))
         self._grid = GridMapEnv(name="DAC pure exploration", gridMap=grid)
         self._grid.reset()

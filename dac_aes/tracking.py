@@ -32,12 +32,14 @@ def log_metrics(run, row):
     for name in ("visited_cells", "phase_cells"):
         if name in row:
             pairs[f"exploration/{name}"] = row[name]
-    if row.get("door") in ("A", "B", "C"):
+    if "phase" in row:
+        pairs["exploration/door_index"] = row["phase"] + 1
+    elif row.get("door") in ("A", "B", "C"):
         pairs["exploration/door_index"] = "ABC".index(row["door"]) + 1
     if row.get("first_crossing_steps") is not None:
         pairs["exploration/first_crossing_steps"] = row["first_crossing_steps"]
     for name, value in row.items():
-        if name not in {"step", "visited_cells", "phase_cells", "door", "first_crossing_steps"}:
+        if name not in {"step", "visited_cells", "phase_cells", "door", "phase", "first_crossing_steps"}:
             pairs[name if name.startswith("aes/") else f"train/{name}"] = value
     run.log(pairs)
 

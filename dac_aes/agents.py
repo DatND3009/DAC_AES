@@ -1,5 +1,3 @@
-"""PyTorch ports of SAC 2018, SAC v2, and DAC."""
-
 import copy
 import math
 

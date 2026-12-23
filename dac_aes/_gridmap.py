@@ -1,12 +1,3 @@
-"""GridMap physics used by the DAC four-room maze.
-
-GridMap by Yaoyu Hu; DAC adaptation by Seungyul Han and Youngchul Sung.
-DAC: seungyulhan/dac@3595d8724ac47486812c7067bce3459f65268af7.
-GridMap control flow: huyaoyu/GridMap@7f9ff615bf4197bafe843f35deff26563ef0afb7.
-The float32 intersection routine is recovered from DAC's published bytecode.
-Python/NumPy compatibility only; rendering and filesystem side effects omitted.
-"""
-
 # MIT License
 #
 # Copyright (c) 2018 Softlearning authors and contributors

@@ -1,5 +1,3 @@
-"""Compact, step-indexed cell visits and reconstruction of visit heatmaps."""
-
 from contextlib import contextmanager
 import json
 from pathlib import Path

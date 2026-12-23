@@ -1,10 +1,3 @@
-"""Adaptive Entropy Scheduling utilities.
-
-Implements the scheduler described in Appendix C of
-"Tracking Drift: Variation-Aware Entropy Scheduling for Non-Stationary
-Reinforcement Learning".
-"""
-
 import math
 from dataclasses import dataclass
 

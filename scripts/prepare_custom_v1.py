@@ -1,5 +1,3 @@
-"""Build the paired run manifest and Kaggle sessions for maze custom v1."""
-
 import json
 from pathlib import Path
 

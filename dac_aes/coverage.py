@@ -1,5 +1,3 @@
-"""Optional spatial diagnostics, independent of the learning algorithms."""
-
 import numpy as np
 
 
@@ -30,7 +28,7 @@ class Coverage:
         if not self.enabled:
             return {}
         phase = int(info["phase"]) if "phase" in info else "ABC".index(info.get("door", "A"))
-        return {"door": info.get("door", str(phase)),
+        return {"door": info.get("door", str(phase)), "phase": phase,
                 "visited_cells": int(np.count_nonzero(self.counts)),
                 "phase_cells": int(np.count_nonzero(self.phases[phase])),
                 "first_crossing_steps": self.first_crossing[phase]}
@@ -43,7 +41,7 @@ class Coverage:
         if not self.enabled:
             return {}
         return {"visited_cells": int(np.count_nonzero(self.counts)), "phases": [
-            {"door": "ABC"[i], "start": start, "stop": stop,
+            {"door": chr(65 + i), "start": start, "stop": stop,
              "visited_cells": int(np.count_nonzero(self.phases[i])),
              "first_crossing_steps": self.first_crossing[i]}
             for i, (start, stop) in enumerate(zip(self.phase_starts, self.phase_starts[1:] + [total_steps]))]}
