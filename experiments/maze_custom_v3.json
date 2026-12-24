@@ -1,9 +1,9 @@
 {
   "protocol": "maze_custom_v3",
-  "description": "4 hidden targets; four independent random abrupt door relocations",
+  "description": "Two hidden targets in adjacent rooms; no episode time limit; target hit ends episode and resets to start; random abrupt doors",
   "total_steps": 150000,
-  "episode_length": 1000,
-  "target_count": 4,
+  "episode_length": null,
+  "target_count": 2,
   "drift_steps": [
     30000,
     60000,
@@ -52,7 +52,8 @@
       "target_mode": "fixed",
       "door_drift": false,
       "alpha": null,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_342",
@@ -63,7 +64,8 @@
       "target_mode": "fixed",
       "door_drift": false,
       "alpha": null,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_343",
@@ -74,7 +76,8 @@
       "target_mode": "fixed",
       "door_drift": false,
       "alpha": null,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_344",
@@ -85,7 +88,8 @@
       "target_mode": "fixed",
       "door_drift": false,
       "alpha": null,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_345",
@@ -96,7 +100,8 @@
       "target_mode": "fixed",
       "door_drift": false,
       "alpha": null,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_346",
@@ -107,7 +112,8 @@
       "target_mode": "fixed",
       "door_drift": false,
       "alpha": null,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_347",
@@ -118,7 +124,8 @@
       "target_mode": "fixed",
       "door_drift": false,
       "alpha": 0.5,
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_348",
@@ -129,7 +136,8 @@
       "target_mode": "fixed",
       "door_drift": false,
       "alpha": 0.5,
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_349",
@@ -140,7 +148,8 @@
       "target_mode": "fixed",
       "door_drift": false,
       "alpha": 0.5,
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_350",
@@ -151,7 +160,8 @@
       "target_mode": "fixed",
       "door_drift": false,
       "alpha": 0.5,
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_351",
@@ -162,7 +172,8 @@
       "target_mode": "fixed",
       "door_drift": false,
       "alpha": 0.5,
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_352",
@@ -173,7 +184,8 @@
       "target_mode": "fixed",
       "door_drift": false,
       "alpha": 0.5,
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_353",
@@ -184,7 +196,8 @@
       "target_mode": "fixed",
       "door_drift": false,
       "alpha": 0.5,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_354",
@@ -195,7 +208,8 @@
       "target_mode": "fixed",
       "door_drift": false,
       "alpha": 0.5,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_355",
@@ -206,7 +220,8 @@
       "target_mode": "fixed",
       "door_drift": false,
       "alpha": 0.5,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_356",
@@ -217,7 +232,8 @@
       "target_mode": "fixed",
       "door_drift": false,
       "alpha": 0.5,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_357",
@@ -228,7 +244,8 @@
       "target_mode": "fixed",
       "door_drift": false,
       "alpha": 0.5,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_358",
@@ -239,7 +256,8 @@
       "target_mode": "fixed",
       "door_drift": false,
       "alpha": 0.5,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_359",
@@ -250,7 +268,8 @@
       "target_mode": "fixed",
       "door_drift": false,
       "alpha": "state_dependent",
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_360",
@@ -261,7 +280,8 @@
       "target_mode": "fixed",
       "door_drift": false,
       "alpha": "state_dependent",
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_361",
@@ -272,7 +292,8 @@
       "target_mode": "fixed",
       "door_drift": false,
       "alpha": "state_dependent",
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_362",
@@ -283,7 +304,8 @@
       "target_mode": "fixed",
       "door_drift": false,
       "alpha": "state_dependent",
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_363",
@@ -294,7 +316,8 @@
       "target_mode": "fixed",
       "door_drift": false,
       "alpha": "state_dependent",
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_364",
@@ -305,7 +328,8 @@
       "target_mode": "fixed",
       "door_drift": false,
       "alpha": "state_dependent",
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_365",
@@ -316,7 +340,8 @@
       "target_mode": "fixed",
       "door_drift": false,
       "alpha": "state_dependent",
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_366",
@@ -327,7 +352,8 @@
       "target_mode": "fixed",
       "door_drift": false,
       "alpha": "state_dependent",
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_367",
@@ -338,7 +364,8 @@
       "target_mode": "fixed",
       "door_drift": false,
       "alpha": "state_dependent",
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_368",
@@ -349,7 +376,8 @@
       "target_mode": "fixed",
       "door_drift": false,
       "alpha": "state_dependent",
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_369",
@@ -360,7 +388,8 @@
       "target_mode": "fixed",
       "door_drift": false,
       "alpha": "state_dependent",
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_370",
@@ -371,7 +400,8 @@
       "target_mode": "fixed",
       "door_drift": false,
       "alpha": "state_dependent",
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_371",
@@ -382,7 +412,8 @@
       "target_mode": "episode",
       "door_drift": true,
       "alpha": null,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_372",
@@ -393,7 +424,8 @@
       "target_mode": "episode",
       "door_drift": true,
       "alpha": null,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_373",
@@ -404,7 +436,8 @@
       "target_mode": "episode",
       "door_drift": true,
       "alpha": null,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_374",
@@ -415,7 +448,8 @@
       "target_mode": "episode",
       "door_drift": true,
       "alpha": null,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_375",
@@ -426,7 +460,8 @@
       "target_mode": "episode",
       "door_drift": true,
       "alpha": null,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_376",
@@ -437,7 +472,8 @@
       "target_mode": "episode",
       "door_drift": true,
       "alpha": null,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_377",
@@ -448,7 +484,8 @@
       "target_mode": "episode",
       "door_drift": true,
       "alpha": 0.5,
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_378",
@@ -459,7 +496,8 @@
       "target_mode": "episode",
       "door_drift": true,
       "alpha": 0.5,
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_379",
@@ -470,7 +508,8 @@
       "target_mode": "episode",
       "door_drift": true,
       "alpha": 0.5,
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_380",
@@ -481,7 +520,8 @@
       "target_mode": "episode",
       "door_drift": true,
       "alpha": 0.5,
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_381",
@@ -492,7 +532,8 @@
       "target_mode": "episode",
       "door_drift": true,
       "alpha": 0.5,
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_382",
@@ -503,7 +544,8 @@
       "target_mode": "episode",
       "door_drift": true,
       "alpha": 0.5,
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_383",
@@ -514,7 +556,8 @@
       "target_mode": "episode",
       "door_drift": true,
       "alpha": 0.5,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_384",
@@ -525,7 +568,8 @@
       "target_mode": "episode",
       "door_drift": true,
       "alpha": 0.5,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_385",
@@ -536,7 +580,8 @@
       "target_mode": "episode",
       "door_drift": true,
       "alpha": 0.5,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_386",
@@ -547,7 +592,8 @@
       "target_mode": "episode",
       "door_drift": true,
       "alpha": 0.5,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_387",
@@ -558,7 +604,8 @@
       "target_mode": "episode",
       "door_drift": true,
       "alpha": 0.5,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_388",
@@ -569,7 +616,8 @@
       "target_mode": "episode",
       "door_drift": true,
       "alpha": 0.5,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_389",
@@ -580,7 +628,8 @@
       "target_mode": "episode",
       "door_drift": true,
       "alpha": "state_dependent",
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_390",
@@ -591,7 +640,8 @@
       "target_mode": "episode",
       "door_drift": true,
       "alpha": "state_dependent",
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_391",
@@ -602,7 +652,8 @@
       "target_mode": "episode",
       "door_drift": true,
       "alpha": "state_dependent",
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_392",
@@ -613,7 +664,8 @@
       "target_mode": "episode",
       "door_drift": true,
       "alpha": "state_dependent",
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_393",
@@ -624,7 +676,8 @@
       "target_mode": "episode",
       "door_drift": true,
       "alpha": "state_dependent",
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_394",
@@ -635,7 +688,8 @@
       "target_mode": "episode",
       "door_drift": true,
       "alpha": "state_dependent",
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_395",
@@ -646,7 +700,8 @@
       "target_mode": "episode",
       "door_drift": true,
       "alpha": "state_dependent",
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_396",
@@ -657,7 +712,8 @@
       "target_mode": "episode",
       "door_drift": true,
       "alpha": "state_dependent",
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_397",
@@ -668,7 +724,8 @@
       "target_mode": "episode",
       "door_drift": true,
       "alpha": "state_dependent",
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_398",
@@ -679,7 +736,8 @@
       "target_mode": "episode",
       "door_drift": true,
       "alpha": "state_dependent",
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_399",
@@ -690,7 +748,8 @@
       "target_mode": "episode",
       "door_drift": true,
       "alpha": "state_dependent",
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_400",
@@ -701,7 +760,8 @@
       "target_mode": "episode",
       "door_drift": true,
       "alpha": "state_dependent",
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_401",
@@ -712,7 +772,8 @@
       "target_mode": "fixed",
       "door_drift": true,
       "alpha": null,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_402",
@@ -723,7 +784,8 @@
       "target_mode": "fixed",
       "door_drift": true,
       "alpha": null,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_403",
@@ -734,7 +796,8 @@
       "target_mode": "fixed",
       "door_drift": true,
       "alpha": null,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_404",
@@ -745,7 +808,8 @@
       "target_mode": "fixed",
       "door_drift": true,
       "alpha": null,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_405",
@@ -756,7 +820,8 @@
       "target_mode": "fixed",
       "door_drift": true,
       "alpha": null,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_406",
@@ -767,7 +832,8 @@
       "target_mode": "fixed",
       "door_drift": true,
       "alpha": null,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_407",
@@ -778,7 +844,8 @@
       "target_mode": "fixed",
       "door_drift": true,
       "alpha": 0.5,
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_408",
@@ -789,7 +856,8 @@
       "target_mode": "fixed",
       "door_drift": true,
       "alpha": 0.5,
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_409",
@@ -800,7 +868,8 @@
       "target_mode": "fixed",
       "door_drift": true,
       "alpha": 0.5,
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_410",
@@ -811,7 +880,8 @@
       "target_mode": "fixed",
       "door_drift": true,
       "alpha": 0.5,
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_411",
@@ -822,7 +892,8 @@
       "target_mode": "fixed",
       "door_drift": true,
       "alpha": 0.5,
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_412",
@@ -833,7 +904,8 @@
       "target_mode": "fixed",
       "door_drift": true,
       "alpha": 0.5,
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_413",
@@ -844,7 +916,8 @@
       "target_mode": "fixed",
       "door_drift": true,
       "alpha": 0.5,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_414",
@@ -855,7 +928,8 @@
       "target_mode": "fixed",
       "door_drift": true,
       "alpha": 0.5,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_415",
@@ -866,7 +940,8 @@
       "target_mode": "fixed",
       "door_drift": true,
       "alpha": 0.5,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_416",
@@ -877,7 +952,8 @@
       "target_mode": "fixed",
       "door_drift": true,
       "alpha": 0.5,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_417",
@@ -888,7 +964,8 @@
       "target_mode": "fixed",
       "door_drift": true,
       "alpha": 0.5,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_418",
@@ -899,7 +976,8 @@
       "target_mode": "fixed",
       "door_drift": true,
       "alpha": 0.5,
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_419",
@@ -910,7 +988,8 @@
       "target_mode": "fixed",
       "door_drift": true,
       "alpha": "state_dependent",
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_420",
@@ -921,7 +1000,8 @@
       "target_mode": "fixed",
       "door_drift": true,
       "alpha": "state_dependent",
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_421",
@@ -932,7 +1012,8 @@
       "target_mode": "fixed",
       "door_drift": true,
       "alpha": "state_dependent",
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_422",
@@ -943,7 +1024,8 @@
       "target_mode": "fixed",
       "door_drift": true,
       "alpha": "state_dependent",
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_423",
@@ -954,7 +1036,8 @@
       "target_mode": "fixed",
       "door_drift": true,
       "alpha": "state_dependent",
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_424",
@@ -965,7 +1048,8 @@
       "target_mode": "fixed",
       "door_drift": true,
       "alpha": "state_dependent",
-      "beta": 1
+      "beta": 1,
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_425",
@@ -976,7 +1060,8 @@
       "target_mode": "fixed",
       "door_drift": true,
       "alpha": "state_dependent",
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_426",
@@ -987,7 +1072,8 @@
       "target_mode": "fixed",
       "door_drift": true,
       "alpha": "state_dependent",
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_427",
@@ -998,7 +1084,8 @@
       "target_mode": "fixed",
       "door_drift": true,
       "alpha": "state_dependent",
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_428",
@@ -1009,7 +1096,8 @@
       "target_mode": "fixed",
       "door_drift": true,
       "alpha": "state_dependent",
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_429",
@@ -1020,7 +1108,8 @@
       "target_mode": "fixed",
       "door_drift": true,
       "alpha": "state_dependent",
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     },
     {
       "run_id": "maze_430",
@@ -1031,7 +1120,29 @@
       "target_mode": "fixed",
       "door_drift": true,
       "alpha": "state_dependent",
-      "beta": "auto"
+      "beta": "auto",
+      "protocol_revision": 2
     }
-  ]
+  ],
+  "protocol_revision": 2,
+  "target_rooms": [
+    1,
+    2
+  ],
+  "fixed_targets": [
+    [
+      75,
+      25
+    ],
+    [
+      25,
+      75
+    ]
+  ],
+  "reset_position": [
+    0.5,
+    0.5
+  ],
+  "episode_end": "target_hit",
+  "target_resampling": "on_reward_reset_in_drift_random"
 }

@@ -14,7 +14,7 @@ class DacMaze(gym.Env):
 
     def __init__(self, *, episode_length=1000, door_drift=False):
         super().__init__()
-        if episode_length < 1:
+        if episode_length is not None and episode_length < 1:
             raise ValueError("episode_length must be positive")
         if door_drift:
             raise ValueError("Use MazeCustomV1 or DacHalfMaze for moving doors")
@@ -76,7 +76,8 @@ class DacMaze(gym.Env):
         self.steps += 1
         self._elapsed += 1
         info = {"door": "A", "room": room, "crossed_door": crossed, "collision": collision}
-        return position.astype(np.float32), float(reward), terminated, self._elapsed >= self.episode_length, info
+        truncated = self.episode_length is not None and self._elapsed >= self.episode_length
+        return position.astype(np.float32), float(reward), terminated, truncated, info
 
 
 class DacHalfMaze(gym.Env):

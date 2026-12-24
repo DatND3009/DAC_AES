@@ -10,14 +10,14 @@ class MazeCustomV1(DacMaze):
 
     def __init__(self, *, episode_length=1000, door_drift=False, target_mode="fixed",
                  drift_steps=(50000, 100000), fixed_targets=((25, 25), (75, 25), (25, 75))):
-        if episode_length < 1:
+        if episode_length is not None and episode_length < 1:
             raise ValueError("episode_length must be positive")
         if target_mode not in ("fixed", "episode"):
             raise ValueError("target_mode must be 'fixed' or 'episode'")
         self.drift_steps = tuple(int(step) for step in drift_steps)
         if (not self.drift_steps or self.drift_steps[0] <= 0
                 or any(a >= b for a, b in zip(self.drift_steps, self.drift_steps[1:]))
-                or any(step % episode_length for step in self.drift_steps)):
+                or (episode_length is not None and any(step % episode_length for step in self.drift_steps))):
             raise ValueError("Increasing positive drift steps must coincide with episode boundaries")
         if type(self) is MazeCustomV1 and len(self.drift_steps) != 2:
             raise ValueError("Maze custom v1 requires two door changes")

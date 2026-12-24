@@ -111,9 +111,13 @@ def train_environment(cfg, output, run):
             episode_reward += reward
             episode_length += 1
             hit = info.get("target_hit", -1)
+            if info.get("door_changed", False):
+                event_log.write(json.dumps({"step": step, "event": "door_change", "phase": info["phase"],
+                                            "door_openings": info["door_openings"],
+                                            "door_projection": info.get("door_projection")}) + "\n")
             if hit >= 0:
                 target_hits[hit] += 1
-                event_log.write(json.dumps({"step": step, "target": hit, "reward": reward}) + "\n")
+                event_log.write(json.dumps({"step": step, "event": "target_hit", "target": hit, "reward": reward}) + "\n")
 
             state = next_state
             if terminated or truncated:

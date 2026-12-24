@@ -1,307 +1,457 @@
 import argparse
 import csv
-import itertools
+import hashlib
 import json
 import math
-import sys
+import os
+import re
+from collections import Counter
+from datetime import datetime, timezone
 from pathlib import Path
-
-sys.dont_write_bytecode = True
 
 import numpy as np
 
-if __package__:
-    from . import draft
-else:
-    import draft
+
+API_KEY = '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'
+BASE_URL = "https://api.forge.coreweave.com"
+PROJECT = "datndteam/DAC_AES"
+ROOT = Path(__file__).resolve().parents[1]
+CACHE_ROOT = ROOT / "results" / "wandb_cache"
+REPORTS_ROOT = ROOT / "reports"
+STEP = 150_000
+INTERVAL = 1_000
+PHASE_LENGTH = 30_000
+DRIFT_STEPS = (30_000, 60_000, 90_000, 120_000)
+GRID = np.arange(INTERVAL, STEP + 1, INTERVAL)
+SEEDS = set(range(42, 48))
+MODELS = ("sac", "dac", "dac_dynamic_beta", "dac_dynamic_alpha", "dac_dynamic_alpha_beta")
+MODES = ("steady", "drift_random", "drift_fixed")
+DRIFT_MODES = ("drift_random", "drift_fixed")
+LABELS = {"sac": "SAC v2", "dac": "DAC", "dac_dynamic_beta": "DAC dynamic beta",
+          "dac_dynamic_alpha": "DAC dynamic alpha", "dac_dynamic_alpha_beta": "DAC dynamic alpha+beta"}
+ROW_LABELS = {name: label.replace(" dynamic ", " dynamic\n") for name, label in LABELS.items()}
+FIELDS = {"reward": "train/total_reward", "coverage": "exploration/visited_cells",
+          "phase_cells": "exploration/phase_cells"}
+COLORS = ("#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd")
 
 
-STEP = draft.STEP
-OUTPUT_DIR = draft.DATA_DIR / "tradeoff"
-COLORS = {"sac": "#2474b5", "dac": "#e78122", "dac_dynamic_beta": "#9467bd"}
-FIELDS = {"coverage": "exploration/visited_cells", "reward": "train/total_reward",
-          "temperature": "train/temperature", "policy_entropy": "train/policy_entropy",
-          "mixture_entropy": "train/mixture_entropy",
-          **{f"target_{i}_hits": f"train/target_{i}_hits" for i in range(3)}}
+class MissingHistoriesError(RuntimeError):
+    def __init__(self, message, api=None):
+        super().__init__(message)
+        self.api = api
+
+
+def get_api():
+    import wandb
+
+    key = (os.environ.get("WANDB_API_KEY") or API_KEY).strip()
+    if not key:
+        raise RuntimeError("Set API_KEY in draft/draft1.py or WANDB_API_KEY")
+    return wandb.Api(api_key=key, overrides={"base_url": BASE_URL}, timeout=60)
 
 
 def finite(value):
-    return isinstance(value, (int, float)) and math.isfinite(value)
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
-def load_histories(specs, refresh=False, offline=False):
-    documents = {}
+def load_manifest(version):
+    path = ROOT / "experiments" / f"maze_custom_{version}.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    specs = manifest["runs"]
+    if manifest.get("protocol") != f"maze_custom_{version}" or manifest.get("total_steps") != STEP:
+        raise ValueError(f"{path.name}: wrong protocol or training horizon")
+    if tuple(manifest.get("drift_steps", [])) != DRIFT_STEPS:
+        raise ValueError(f"{path.name}: expected drift at 30k/60k/90k/120k")
+    if version == "v3" and (manifest.get("protocol_revision") != 2 or manifest.get("target_count") != 2
+                             or manifest.get("episode_length") is not None or manifest.get("episode_end") != "target_hit"):
+        raise ValueError("Custom v3 must use revision 2: two adjacent-room targets and reward-ended episodes")
+    if len(specs) != 90 or len({r["run_id"] for r in specs}) != 90:
+        raise ValueError(f"{path.name}: expected 90 distinct runs")
+    if Counter((r["model"], r["mode"]) for r in specs) != Counter({(m, d): 6 for m in MODELS for d in MODES}):
+        raise ValueError(f"{path.name}: expected five models, three modes and six seeds")
+    for model in MODELS:
+        for mode in MODES:
+            if {r["seed"] for r in specs if r["model"] == model and r["mode"] == mode} != SEEDS:
+                raise ValueError(f"{model}/{mode}: expected seeds 42–47 exactly once")
     for spec in specs:
-        if refresh or draft.cached_candidate(spec) is None:
-            continue
-        path = draft.DATA_DIR / "cache" / f"{spec['run_id']}.json"
-        data = json.loads(path.read_text(encoding="utf-8"))
-        # A coverage-only cache cannot establish that reward was zero.
-        end = next((r for r in data["history"] if r["step"] == STEP), {})
-        if finite(end.get("reward")) and end["reward"] >= 0:
-            documents[spec["run_id"]] = data
+        if (spec.get("steps") != STEP or spec.get("door_drift") != (spec["mode"] != "steady")
+                or spec.get("target_mode") != ("episode" if spec["mode"] == "drift_random" else "fixed")):
+            raise ValueError(f"{spec['run_id']}: inconsistent experiment settings")
+    return manifest
 
-    missing = {s["run_id"]: s for s in specs if s["run_id"] not in documents}
+
+def normalize_history(rows, spec):
+    merged = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError("Invalid history row")
+        step = row.get("step")
+        if not finite(step) or not float(step).is_integer() or not 0 <= step <= STEP:
+            continue
+        point = merged.setdefault(int(step), {"step": int(step)})
+        for field in FIELDS:
+            value = row.get(field)
+            if finite(value):
+                point[field] = float(value)
+    missing = []
+    for step in GRID:
+        row = merged.get(int(step), {})
+        required = ("reward", "coverage") if spec["mode"] == "steady" else tuple(FIELDS)
+        missing.extend(f"{step}:{field}" for field in required if field not in row)
+    if missing:
+        raise ValueError(f"{spec['run_id']}: missing logged values {', '.join(missing[:6])} ({len(missing)} total)")
+    history = [merged[int(step)] for step in GRID]
+    for row in history:
+        for name in ("coverage", "phase_cells"):
+            if name in row and (not row[name].is_integer() or not 0 <= row[name] <= 10000):
+                raise ValueError(f"{spec['run_id']}: invalid {name} at {row['step']}")
+        if not row["reward"].is_integer() or not 0 <= row["reward"] <= row["step"]:
+            raise ValueError(f"{spec['run_id']}: invalid cumulative reward")
+        if "phase_cells" in row and row["phase_cells"] > row["coverage"]:
+            raise ValueError(f"{spec['run_id']}: phase coverage exceeds cumulative coverage")
+    for previous, current in zip(history, history[1:]):
+        if any(previous[field] > current[field] for field in ("reward", "coverage")):
+            raise ValueError(f"{spec['run_id']}: cumulative reward or coverage decreases")
+        same_phase = (previous["step"] - 1) // PHASE_LENGTH == (current["step"] - 1) // PHASE_LENGTH
+        if spec["mode"] != "steady" and same_phase and previous["phase_cells"] > current["phase_cells"]:
+            raise ValueError(f"{spec['run_id']}: phase coverage decreases within a phase")
+    return history
+
+
+def cached_history(manifest, spec):
+    protocol = manifest["protocol"]
+    path = CACHE_ROOT / protocol / f"{spec['run_id']}.json"
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+        expected = {"cache_version": 1, "protocol": protocol, "base_url": BASE_URL, "project": PROJECT,
+                    "state": "finished", "interval": INTERVAL, "fields": FIELDS, **spec}
+        if any(document.get(key) != value for key, value in expected.items()) or not document.get("wandb_id"):
+            return None
+        document["history"] = normalize_history(document["history"], spec)
+        return document
+    except (OSError, KeyError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def matches_spec(run, manifest, spec):
+    config = run.config
+    if not isinstance(config, dict):
+        return False
+    env, mode, variant, training = (config.get(key, {}) for key in ("env", "mode", "variant", "training"))
+    if not all(isinstance(item, dict) for item in (env, mode, variant, training)):
+        return False
+    version = manifest["protocol"].rsplit("_", 1)[-1][1:]
+    if version == "3" and (env.get("protocol_revision") != manifest["protocol_revision"]
+                            or env.get("episode_length") is not None
+                            or env.get("fixed_targets") != manifest["fixed_targets"]):
+        return False
+    return (run.state == "finished" and run.group == f"{manifest['protocol']}_{spec['mode']}"
+            and config.get("seed") == spec["seed"] and variant.get("name") == spec["model"]
+            and training.get("total_steps") == STEP and mode.get("name") == spec["mode"]
+            and env.get("_target_", "").endswith(f".MazeCustomV{version}")
+            and tuple(env.get("drift_steps", [])) == DRIFT_STEPS
+            and env.get("door_drift") == spec["door_drift"] and env.get("target_mode") == spec["target_mode"]
+            and env.get("door_min_jump") == manifest["door_min_jump"])
+
+
+def load_histories(manifest, refresh=False, offline=False, api=None):
+    documents = {}
+    for spec in manifest["runs"]:
+        cached = None if refresh else cached_history(manifest, spec)
+        if cached is not None:
+            documents[spec["run_id"]] = cached
+    missing = {r["run_id"]: r for r in manifest["runs"] if r["run_id"] not in documents}
+    reasons = {name: "missing or invalid cache (--offline)" if offline else "not found on W&B"
+               for name in missing}
+    print(f"{manifest['protocol']}: cached {len(documents)}/90, missing {len(missing)}", flush=True)
     if missing and not offline:
-        api = draft.get_api()
-        runs = api.runs(draft.PROJECT,
-                       filters={"displayName": {"$in": list(missing)}, "state": "finished"},
-                       order="-created_at", per_page=60)
+        api = api or get_api()
+        runs = api.runs(PROJECT, filters={"displayName": {"$in": list(missing)}},
+                        order="-created_at", per_page=100)
         for run in runs:
             spec = missing.get(run.name)
-            if spec is None or run.name in documents:
+            if spec is None:
                 continue
-            group = f"maze_custom_v1_{spec['mode']}"
-            config = run.config
-            if (run.group != group or config.get("seed") != spec["seed"]
-                    or config.get("training", {}).get("total_steps") != STEP
-                    or config.get("variant", {}).get("name") != spec["model"]
-                    or config.get("mode", {}).get("name") != spec["mode"]):
+            if run.state != "finished":
+                reasons[run.name] = f"state={run.state}, env_step={run.summary.get('env_step', 'unknown')}"
                 continue
-            records = {}
-            # Reading all rows avoids dropping early rows with missing entropy fields.
-            for row in run.scan_history(page_size=1000, use_cache=False):
-                raw_step = row.get("env_step")
-                if not finite(raw_step) or not float(raw_step).is_integer() or not 0 <= raw_step <= STEP:
-                    continue
-                step = int(raw_step)
-                values = records.setdefault(step, {"step": step})
-                for local, remote in FIELDS.items():
-                    if finite(row.get(remote)):
-                        values[local] = float(row[remote])
-            end = records.get(STEP, {})
-            if draft.coverage_value(end.get("coverage")) is None or not finite(end.get("reward")):
+            if not matches_spec(run, manifest, spec):
+                reasons[run.name] = "finished run does not match the manifest configuration/group"
                 continue
-            data = {"version": 2, "base_url": draft.BASE_URL, "project": draft.PROJECT,
-                    **spec, "run_name": spec["run_id"], "wandb_id": run.id,
-                    "group": group, "state": "finished", "required_steps": STEP,
-                    "history": [records[s] for s in sorted(records) if "coverage" in records[s]]}
-            path = draft.DATA_DIR / "cache" / f"{run.name}.json"
+            def rows():
+                for raw in run.scan_history(page_size=1000, use_cache=False):
+                    yield {"step": raw.get("env_step"), **{local: raw.get(remote) for local, remote in FIELDS.items()}}
+            try:
+                history = normalize_history(rows(), spec)
+            except ValueError as error:
+                print(f"Skipped {run.name} ({run.id}): {error}", flush=True)
+                reasons[run.name] = str(error)
+                continue
+            document = {"cache_version": 1, "protocol": manifest["protocol"], "base_url": BASE_URL,
+                        "project": PROJECT, "state": run.state, "interval": INTERVAL, "fields": FIELDS,
+                        **spec, "wandb_id": run.id, "group": run.group, "history": history}
+            path = CACHE_ROOT / manifest["protocol"] / f"{run.name}.json"
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(data, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
-            documents[run.name] = data
-            print(f"Downloaded {run.name}: coverage={end['coverage']:g}, reward={end['reward']:g}", flush=True)
-    absent = [s["run_id"] for s in specs if s["run_id"] not in documents]
-    if absent:
-        raise RuntimeError("Missing complete coverage+reward histories: " + ", ".join(absent)
-                           + ". No missing reward is treated as zero. Remove --offline to download.")
-    return documents
-
-
-def average_ranks(values):
-    """Average ranks for ties; no scipy dependency."""
-    _, inverse, counts = np.unique(np.asarray(values), return_inverse=True, return_counts=True)
-    last = np.cumsum(counts)
-    return ((last - counts + 1 + last) / 2)[inverse]
-
-
-def spearman(rows):
-    if len(rows) < 3:
-        return None
-    x = average_ranks([r["reward"] for r in rows])
-    y = average_ranks([r["coverage"] for r in rows])
-    if np.ptp(x) == 0 or np.ptp(y) == 0:
-        return None
-    return float(np.corrcoef(x, y)[0, 1])
-
-
-def make_records(documents, window_size):
-    runs, windows = [], []
-    for data in documents.values():
-        index = {r["step"]: r for r in data["history"]}
-        end = index[STEP]
-        if (draft.coverage_value(end.get("coverage")) is None or not finite(end.get("reward"))
-                or end["reward"] < 0):
-            raise ValueError(f"Invalid final metrics: {data['run_name']}")
-        base = {"run_name": data["run_name"], "mode": data["mode"],
-                "model": data["model"], "seed": data["seed"]}
-        record = {**base, **{k: end[k] for k in FIELDS if k in end},
-                  "received_reward": end["reward"] > 0}
-        previous_step = 0
-        record["first_reward_interval_start"] = None
-        record["first_reward_interval_end"] = None
-        for step in sorted(index):
-            reward = index[step].get("reward")
-            if not finite(reward):
-                continue
-            if reward > 0:
-                record["first_reward_interval_start"] = previous_step
-                record["first_reward_interval_end"] = step
+            path.write_text(json.dumps(document, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
+            documents[run.name] = document
+            del missing[run.name]
+            print(f"[{len(documents)}/90] {run.name}: {spec['model']}/{spec['mode']}, seed {spec['seed']}", flush=True)
+            if not missing:
                 break
-            previous_step = step
-        hits = [end.get(f"target_{i}_hits") for i in range(3)]
-        if all(finite(v) for v in hits):
-            if sum(hits) != end["reward"]:
-                raise ValueError(f"Target-hit total disagrees with reward: {data['run_name']}")
-            record["distinct_targets_hit"] = sum(v > 0 for v in hits)
-            record["dominant_target"] = int(np.argmax(hits)) if sum(hits) else None
-            record["dominant_target_reward_share"] = max(hits) / sum(hits) if sum(hits) else None
-        runs.append(record)
-
-        # Known initial counters are zero. Other missing boundaries are not interpolated.
-        index[0] = {"coverage": 0, "reward": 0}
-        for start in range(0, STEP, window_size):
-            stop = start + window_size
-            if start not in index or stop not in index:
-                continue
-            a, b = index[start], index[stop]
-            if not all(finite(r.get(k)) for r in (a, b) for k in ("coverage", "reward")):
-                continue
-            new_cells, reward_gain = b["coverage"] - a["coverage"], b["reward"] - a["reward"]
-            if new_cells < 0 or reward_gain < 0:
-                raise ValueError(f"Cumulative counters decreased: {data['run_name']}")
-            windows.append({**base, "start_step": start, "stop_step": stop,
-                            "new_cells": new_cells, "reward_gain": reward_gain,
-                            **{k: b[k] for k in ("temperature", "policy_entropy", "mixture_entropy") if k in b}})
-    return runs, windows
+    if missing:
+        lines = [f"{manifest['protocol']}: {len(documents)}/90 complete histories; report not generated."]
+        for name, spec in missing.items():
+            lines.append(f"  {name}: {spec['model']}/{spec['mode']}, seed {spec['seed']}: {reasons[name]}")
+        lines.append("Each panel requires all six seeds. Complete or correct the listed runs, then rerun; valid caches are reused.")
+        raise MissingHistoriesError("\n".join(lines), api)
+    return documents, api
 
 
-def summarize(runs, low_reward):
-    summaries = []
-    for mode in draft.MODES:
-        for model in draft.MODELS:
-            group = [r for r in runs if r["mode"] == mode and r["model"] == model]
-            reward = np.array([r["reward"] for r in group])
-            coverage = np.array([r["coverage"] for r in group])
-            total = reward.sum()
-            row = {"mode": mode, "model": model, "n_runs": len(group),
-                   "zero_reward_runs": int((reward == 0).sum()),
-                   "positive_reward_runs": int((reward > 0).sum()),
-                   "reward_1_to_threshold_runs": int(((reward > 0) & (reward <= low_reward)).sum()),
-                   "reward_above_threshold_runs": int((reward > low_reward).sum()),
-                   "low_reward_threshold": low_reward,
-                   "reward_mean": float(reward.mean()), "reward_median": float(np.median(reward)),
-                   "reward_max": float(reward.max()), "coverage_mean": float(coverage.mean()),
-                   "coverage_std": float(coverage.std(ddof=0)),
-                   "top_one_reward_share": float(reward.max() / total) if total else None,
-                   "top_two_reward_share": float(np.sort(reward)[-2:].sum() / total) if total else None,
-                   "spearman_reward_coverage": spearman(group)}
-            for label, mask in (("zero", reward == 0), ("positive", reward > 0)):
-                row[f"coverage_{label}_reward_mean"] = float(coverage[mask].mean()) if mask.any() else None
-            summaries.append(row)
-    return summaries
+def statistics(values):
+    values = np.asarray(values, dtype=float)
+    if values.ndim != 2 or values.shape[0] != 6 or not np.isfinite(values).all():
+        raise ValueError("Expected six finite seed curves")
+    variance = values.var(axis=0, ddof=1)
+    return {"mean": values.mean(axis=0), "variance": variance, "std": np.sqrt(variance)}
+
+
+def aggregate(manifest, documents):
+    grouped = {}
+    for model in MODELS:
+        for mode in MODES:
+            specs = sorted((r for r in manifest["runs"] if r["model"] == model and r["mode"] == mode), key=lambda r: r["seed"])
+            arrays = {field: np.array([[point[field] for point in documents[r["run_id"]]["history"]] for r in specs])
+                      for field in (("reward", "coverage") if mode == "steady" else tuple(FIELDS))}
+            cumulative_reward = np.column_stack([np.zeros(6), arrays["reward"]])
+            cumulative_coverage = np.column_stack([np.zeros(6), arrays["coverage"]])
+            item = {"positive": int(np.count_nonzero(arrays["reward"][:, -1] > 0)), "phases": {},
+                    **{field: statistics(arrays[field]) for field in ("reward", "coverage")}}
+            if mode in DRIFT_MODES:
+                size = PHASE_LENGTH // INTERVAL
+                for phase in range(5):
+                    start, stop = phase * size, (phase + 1) * size
+                    phase_reward = cumulative_reward[:, stop] - cumulative_reward[:, start]
+                    reward_rate = np.diff(cumulative_reward[:, start:stop + 1], axis=1)
+                    phase_coverage = np.column_stack([np.zeros(6), arrays["phase_cells"][:, start:stop]])
+                    item["phases"][phase] = {"positive": int(np.count_nonzero(phase_reward > 0)),
+                                             "phase_cells": statistics(phase_coverage),
+                                             "reward_per_1k": statistics(reward_rate),
+                                             "reward_totals": phase_reward,
+                                             "coverage_totals": phase_coverage[:, -1],
+                                             "new_cells": cumulative_coverage[:, stop] - cumulative_coverage[:, start]}
+            grouped[model, mode] = item
+    return grouped
 
 
 def write_csv(path, rows):
-    fields = list(dict.fromkeys(k for r in rows for k in r))
-    with path.open("w", newline="", encoding="utf-8-sig") as stream:
-        writer = csv.DictWriter(stream, fieldnames=fields)
+    rows = list(rows)
+    if not rows:
+        raise ValueError(f"No rows for {path.name}")
+    with path.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
 
 
-def plot(runs, windows, low_reward, window_size, no_show):
+def export_tables(directory, manifest, documents, grouped):
+    curves, phase_curves, runs, phases = [], [], [], []
+    for model in MODELS:
+        for mode in MODES:
+            item = grouped[model, mode]
+            for metric in ("reward", "coverage"):
+                for index, step in enumerate(GRID):
+                    curves.append({"model": model, "mode": mode, "metric": metric, "step": int(step),
+                                   "n_seeds": 6, "positive_reward_seeds": item["positive"],
+                                   **{key: float(item[metric][key][index]) for key in ("mean", "std", "variance")}})
+            for phase, data in item["phases"].items():
+                for metric, elapsed in (("phase_cells", np.arange(0, PHASE_LENGTH + 1, INTERVAL)),
+                                        ("reward_per_1k", np.arange(INTERVAL, PHASE_LENGTH + 1, INTERVAL))):
+                    for index, step in enumerate(elapsed):
+                        phase_curves.append({"model": model, "mode": mode, "phase": phase + 1,
+                                             "phase_start": phase * PHASE_LENGTH, "elapsed_steps": int(step),
+                                             "metric": metric, "n_seeds": 6, "positive_reward_seeds": data["positive"],
+                                             **{key: float(data[metric][key][index]) for key in ("mean", "std", "variance")}})
+    for spec in manifest["runs"]:
+        document = documents[spec["run_id"]]
+        final = document["history"][-1]
+        runs.append({"run_id": spec["run_id"], "model": spec["model"], "mode": spec["mode"], "seed": spec["seed"],
+                     "wandb_id": document["wandb_id"], "reward": final["reward"], "visited_cells": final["coverage"],
+                     "positive_reward": final["reward"] > 0})
+        if spec["mode"] in DRIFT_MODES:
+            seed_index = sorted(SEEDS).index(spec["seed"])
+            for phase, data in grouped[spec["model"], spec["mode"]]["phases"].items():
+                phases.append({"run_id": spec["run_id"], "model": spec["model"], "mode": spec["mode"],
+                               "seed": spec["seed"], "phase": phase + 1, "start": phase * PHASE_LENGTH,
+                               "stop": (phase + 1) * PHASE_LENGTH, "reward": float(data["reward_totals"][seed_index]),
+                               "visited_cells_in_phase": float(data["coverage_totals"][seed_index]),
+                               "globally_new_cells": float(data["new_cells"][seed_index])})
+    for filename, rows in (("runs.csv", runs), ("curves_mean_std.csv", curves),
+                           ("phase_curves_mean_std.csv", phase_curves), ("phase_runs.csv", phases)):
+        write_csv(directory / filename, rows)
+
+
+def line_band(ax, steps, stats, color, label):
+    mean, std = stats["mean"], stats["std"]
+    ax.plot(steps, mean, color=color, linewidth=1.7, label=label)
+    ax.fill_between(steps, mean - std, mean + std, color=color, alpha=.14, linewidth=0)
+
+
+def style_axis(ax, limit):
+    from matplotlib.ticker import FuncFormatter, MaxNLocator
+
+    ax.set_xlim(0, limit)
+    ax.xaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value / 1000:g}k" if value else "0"))
+    ax.yaxis.set_major_locator(MaxNLocator(nbins=5))
+    ax.grid(axis="y", alpha=.2)
+    ax.tick_params(labelsize=8)
+
+
+def plot_grids(directory, manifest, grouped, no_show=False):
     import matplotlib
     if no_show:
         matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    fig, axes = plt.subplots(2, 3, figsize=(16, 9), layout="constrained")
-    for col, mode in enumerate(draft.MODES):
-        top, bottom = axes[:, col]
-        for model in draft.MODELS:
-            group = [r for r in runs if r["mode"] == mode and r["model"] == model]
-            period = [r for r in windows if r["mode"] == mode and r["model"] == model]
-            color = COLORS[model]
-            top.scatter([r["reward"] for r in group], [r["coverage"] for r in group],
-                        color=color, s=48, alpha=.85, label=f"{draft.LABELS[model]} (n={len(group)})")
-            bottom.scatter([r["reward_gain"] for r in period], [r["new_cells"] for r in period],
-                           color=color, s=16, alpha=.4)
-        # Label only the two largest reward outliers to keep points readable.
-        outliers = sorted([r for r in runs if r["mode"] == mode], key=lambda r: r["reward"], reverse=True)[:2]
-        for r in outliers:
-            top.annotate(r["run_name"], (r["reward"], r["coverage"]), xytext=(4, 6),
-                         textcoords="offset points", fontsize=7)
-        top.set(title=f"{mode}: final run metrics", xlabel="Total reward at 150k", ylabel="Cumulative visited cells")
-        bottom.set(title=f"{mode}: {window_size:,}-step windows", xlabel="Reward gained in window",
-                   ylabel="New global cells discovered in window")
-        for ax in (top, bottom):
-            ax.set_xscale("symlog", linthresh=max(1, low_reward))
-            ax.set_xlim(left=0)
+    protocol = manifest["protocol"]
+    generated = []
+    for metric, ylabel in (("reward", "Cumulative reward"), ("coverage", "Cumulative unique visited cells")):
+        fig, axes = plt.subplots(5, 3, figsize=(17, 17), sharex=True,
+                                 sharey="row" if metric == "reward" else True, layout="constrained")
+        for row, model in enumerate(MODELS):
+            for column, mode in enumerate(MODES):
+                ax = axes[row, column]
+                item = grouped[model, mode]
+                label = f"Reward > 0: {item['positive']}/6 seeds" if metric == "reward" else "Mean ± 1 SD (6 seeds)"
+                line_band(ax, GRID, item[metric], COLORS[row], label)
+                if mode in DRIFT_MODES:
+                    for boundary in DRIFT_STEPS:
+                        ax.axvline(boundary, color="0.5", linestyle="--", linewidth=.7, alpha=.5)
+                if row == 0:
+                    ax.set_title(mode, fontsize=11)
+                if column == 0:
+                    ax.set_ylabel(ROW_LABELS[model], fontsize=10)
+                style_axis(ax, STEP)
+                ax.legend(fontsize=8, frameon=False, loc="upper left")
+        for ax in axes.flat:
             ax.set_ylim(bottom=0)
-            ax.grid(alpha=.2)
-            ax.spines[["top", "right"]].set_visible(False)
-        top.legend(fontsize=7)
-    fig.suptitle("Reward versus exploration: individual seeds and time windows", fontsize=14)
-    fig.savefig(OUTPUT_DIR / "tradeoff.png", dpi=160)
-    if not no_show:
-        plt.show()
-    plt.close(fig)
+        fig.suptitle(f"{protocol}: {ylabel}\nMean ± 1 SD across six seeds per panel", fontsize=14)
+        fig.supxlabel("Environment steps")
+        fig.supylabel(ylabel)
+        filename = f"{protocol}_{metric}_mean_std_5x3.png"
+        fig.savefig(directory / filename, dpi=240)
+        generated.append(filename)
+        if not no_show:
+            plt.show()
+        plt.close(fig)
+    for metric, ylabel in (("phase_cells", "Unique cells visited since phase start"),
+                           ("reward_per_1k", "Reward per 1,000 environment steps")):
+        fig, axes = plt.subplots(5, 2, figsize=(15, 18), sharex=True, sharey="row", layout="constrained")
+        for row, model in enumerate(MODELS):
+            for column, mode in enumerate(DRIFT_MODES):
+                ax = axes[row, column]
+                for phase, data in grouped[model, mode]["phases"].items():
+                    steps = np.arange(0 if metric == "phase_cells" else INTERVAL, PHASE_LENGTH + 1, INTERVAL)
+                    label = f"P{phase+1}: {phase*30}–{(phase+1)*30}k"
+                    if metric == "reward_per_1k":
+                        label += f", reward > 0: {data['positive']}/6"
+                    line_band(ax, steps, data[metric], COLORS[phase], label)
+                if row == 0:
+                    ax.set_title(mode, fontsize=11)
+                if column == 0:
+                    ax.set_ylabel(ROW_LABELS[model], fontsize=10)
+                style_axis(ax, PHASE_LENGTH)
+                ax.legend(fontsize=7, frameon=False, loc="upper left")
+        for ax in axes.flat:
+            ax.set_ylim(bottom=0)
+        fig.suptitle(f"{protocol}: phase comparison\n{ylabel}, mean ± 1 SD across six seeds", fontsize=14)
+        fig.supxlabel("Environment steps since phase start")
+        fig.supylabel(ylabel)
+        filename = f"{protocol}_{metric}_phase_comparison_mean_std_5x2.png"
+        fig.savefig(directory / filename, dpi=240)
+        generated.append(filename)
+        if not no_show:
+            plt.show()
+        plt.close(fig)
+    return generated
 
 
-def write_report(runs, windows, summaries, low_reward, window_size):
-    fmt = lambda x: "undefined" if x is None else f"{x:.2f}"
-    lines = ["# Reward / coverage trade-off at 150k", "",
-             f"All {len(runs)} finished runs are included. Zero reward means exactly 0; the low-positive bin is 1–{low_reward:g}.",
-             "Missing reward is never counted as zero. The positive bin is descriptive, not a success criterion.", "",
-             "| Mode | Model | Zero | Positive | Low positive | Above threshold | Reward mean / median | Coverage mean ± SD | Spearman rho |",
-             "|---|---|---:|---:|---:|---:|---:|---:|---:|"]
-    for s in summaries:
-        lines.append(f"| {s['mode']} | {s['model']} | {s['zero_reward_runs']}/{s['n_runs']} | "
-                     f"{s['positive_reward_runs']}/{s['n_runs']} | {s['reward_1_to_threshold_runs']} | "
-                     f"{s['reward_above_threshold_runs']} | {s['reward_mean']:.2f} / {s['reward_median']:.2f} | "
-                     f"{s['coverage_mean']:.1f} ± {s['coverage_std']:.1f} | {fmt(s['spearman_reward_coverage'])} |")
-    lines += ["", "## Reward concentration", ""]
-    for s in summaries:
-        share = s["top_two_reward_share"]
-        if share is not None:
-            lines.append(f"- {s['mode']}/{s['model']}: top two seeds account for {share:.1%} of total reward.")
-
-    lines += ["", "## Paired model comparisons", "",
-              "Same-seed differences within each mode. A reward/coverage trade-off is counted only when one increases and the other decreases.", ""]
-    for mode in draft.MODES:
-        for first, second in itertools.combinations(draft.MODELS, 2):
-            a = {r["seed"]: r for r in runs if r["mode"] == mode and r["model"] == first}
-            b = {r["seed"]: r for r in runs if r["mode"] == mode and r["model"] == second}
-            seeds = sorted(a.keys() & b.keys())
-            dc = np.array([a[s]["coverage"] - b[s]["coverage"] for s in seeds])
-            dr = np.array([a[s]["reward"] - b[s]["reward"] for s in seeds])
-            lines.append(f"- {mode}: {first} minus {second}: mean coverage difference {dc.mean():+.1f}, "
-                         f"mean reward difference {dr.mean():+.1f}; opposite signs in {int((dc * dr < 0).sum())}/{len(seeds)} pairs.")
-    expected = len(runs) * (STEP // window_size)
-    lines += ["", "## Reading the results", "",
-              f"- Window analysis uses {len(windows)}/{expected} exact-boundary windows; missing boundaries are omitted, never interpolated.",
-              "- Compare the scatter plots within each mode and model. A pooled correlation can reflect model differences rather than a within-model trade-off.",
-              "- Correlations use average ranks for tied rewards; constant reward or coverage makes rho undefined. Six seeds per group are descriptive evidence, not a causal test.",
-              "- Window coverage is the increase in cumulative coverage, not the number of distinct cells revisited during the window. It naturally declines as exploration saturates.",
-              "- The first reward is localized only to a logging interval; its upper endpoint is not the exact target-hit step.",
-              "- Positive reward does not imply discovering all three targets: re-entry can repeatedly reward the same target. Check target hit counts and dominant-target shares in runs.csv.",
-              "- Means can be dominated by a few reward-farming runs. Read medians, zero/low-positive counts, and concentration alongside the mean.",
-              "- Observed low coverage in high-reward runs is an association; these plots alone do not establish that receiving reward caused exploration to stop."]
-    (OUTPUT_DIR / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+def export_provenance(directory, manifest, documents, files, created_at):
+    source = ROOT / "experiments" / f"{manifest['protocol']}.json"
+    metadata = {"created_at_utc": created_at, "protocol": manifest["protocol"],
+                "protocol_revision": manifest.get("protocol_revision", 1),
+                "target_count": manifest["target_count"], "episode_length": manifest.get("episode_length"),
+                "episode_end": manifest.get("episode_end", "time_limit"),
+                "project": PROJECT, "base_url": BASE_URL, "metric_fields": FIELDS,
+                "total_steps": STEP, "logging_interval": INTERVAL, "drift_steps": DRIFT_STEPS,
+                "n_runs": 90, "seeds": sorted(SEEDS), "models": MODELS, "modes": MODES,
+                "band": "mean ± 1 sample standard deviation across six seeds", "ddof": 1,
+                "reward_positive_rule": "cumulative reward at 150000 > 0",
+                "manifest_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+                "script_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+                "files": files, "runs": [{key: d[key] for key in ("run_id", "wandb_id", "model", "mode", "seed", "group")}
+                                         for d in sorted(documents.values(), key=lambda d: d["run_id"])]}
+    (directory / "report.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+    lines = [f"# {manifest['protocol']} reward and exploration", "", f"Generated {created_at} (UTC).", "",
+             "90 complete runs. Five model rows, three mode columns, six seeds (42–47) per panel.",
+             "Curves use logged values without interpolation or smoothing. Bands are mean ± 1 sample SD (ddof=1).",
+             "All six seeds, including zero-reward seeds, contribute to every mean. Negative parts of SD bands are clipped by the zero lower axis.", "",
+             "## Full-run curves", "",
+             "Reward is train/total_reward, accumulated from the start of the run. Reward legends count seeds with final reward > 0.",
+             "Visited cells is exploration/visited_cells, accumulated from the start of the run. Dashed lines mark door changes.",
+             "Reward panels share the y scale within each model row; visited-cell panels share one y scale.", "",
+             "## Phase comparisons", "",
+             "Only drift_random and drift_fixed are included. P1 covers actions 1–30k, P2 30k+1–60k, through P5 120k+1–150k.",
+             "The five phase curves share elapsed steps since their own phase start. Each curve still averages the same six seeds.",
+             "Phase cells counts all distinct cells visited within that phase, including cells explored in earlier phases. Its value at elapsed step zero is zero by definition.",
+             "Reward per 1k is the difference of cumulative rewards at exact consecutive 1,000-step boundaries, so it can decrease after drift.",
+             "Compare later-phase coverage growth and reward rates with P1 and the earlier phases to assess adaptation. The script does not automatically label a run as recovered.",
+             "A boundary value at step 30k belongs to P1; the next logged point belongs to P2. No endpoint from the preceding phase is mixed into the next phase coverage.", "",
+             "## Figures", ""]
+    for filename in files:
+        lines += [f"![{filename}]({filename})", ""]
+    lines += ["## Tables", "", "runs.csv: final reward/coverage and W&B run IDs.",
+              "curves_mean_std.csv: full-run means, sample variances, SDs and positive-seed counts.",
+              "phase_curves_mean_std.csv: phase-aligned statistics.",
+              "phase_runs.csv: each seed's phase reward, within-phase coverage and globally new cells.",
+              "report.json: experiment settings, source hashes and the exact W&B run IDs used."]
+    (directory / "README.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Reward, coverage and phase comparisons for custom v2/v3, mean ± SD across six seeds.")
+    parser.add_argument("--version", nargs="+", choices=("v2", "v3"), default=["v2", "v3"])
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--refresh", action="store_true")
     source.add_argument("--offline", action="store_true")
-    parser.add_argument("--low-reward", type=float, default=10,
-                        help="Upper bound of the low-positive reward bin; default 10")
-    parser.add_argument("--window", type=int, default=10000,
-                        help="Window size in steps; must divide 150000")
+    parser.add_argument("--reports-dir", type=Path, default=REPORTS_ROOT)
+    parser.add_argument("--tag", default="", help="Optional label appended to the timestamped report folder")
     parser.add_argument("--no-show", action="store_true")
     args = parser.parse_args()
-    if not math.isfinite(args.low_reward) or args.low_reward < 1:
-        parser.error("--low-reward must be finite and >= 1")
-    if args.window < 1 or STEP % args.window:
-        parser.error("--window must be a positive divisor of 150000")
-    specs = json.loads((draft.ROOT / "experiments/maze_custom_v1.json").read_text())["runs"]
-    specs = [s for s in specs if s["model"] in draft.MODELS and s["mode"] in draft.MODES and s["steps"] == STEP]
-    if (len(specs) != 54 or len({s["run_id"] for s in specs}) != 54
-            or any(len({s["seed"] for s in specs if s["mode"] == mode and s["model"] == model}) != 6
-                   for mode in draft.MODES for model in draft.MODELS)):
-        raise ValueError("Expected 54 distinct runs, six seeds for each model/mode")
-    documents = load_histories(specs, args.refresh, args.offline)
-    runs, windows = make_records(documents, args.window)
-    summaries = summarize(runs, args.low_reward)
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    write_csv(OUTPUT_DIR / "runs.csv", runs)
-    write_csv(OUTPUT_DIR / "summary.csv", summaries)
-    write_csv(OUTPUT_DIR / "windows.csv", windows)
-    write_report(runs, windows, summaries, args.low_reward, args.window)
-    plot(runs, windows, args.low_reward, args.window, args.no_show)
-    print(f"Saved trade-off analysis: {OUTPUT_DIR}")
+    if args.tag and (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", args.tag) or len(args.tag) > 80):
+        parser.error("--tag must be up to 80 letters, digits, underscores, dots or hyphens")
+    manifests = [load_manifest(version) for version in dict.fromkeys(args.version)]
+    api, incomplete, saved = None, [], []
+    now = datetime.now(timezone.utc)
+    stamp = now.strftime("%Y%m%dT%H%M%S_%fZ") + (f"_{args.tag}" if args.tag else "")
+    for manifest in manifests:
+        try:
+            documents, api = load_histories(manifest, args.refresh, args.offline, api)
+        except MissingHistoriesError as error:
+            api = error.api
+            incomplete.append(manifest["protocol"])
+            print(str(error), flush=True)
+            continue
+        grouped = aggregate(manifest, documents)
+        directory = args.reports_dir / manifest["protocol"] / "reward_coverage" / stamp
+        directory.mkdir(parents=True, exist_ok=False)
+        export_tables(directory, manifest, documents, grouped)
+        files = plot_grids(directory, manifest, grouped, args.no_show)
+        export_provenance(directory, manifest, documents, files, now.isoformat())
+        saved.append(manifest["protocol"])
+        print(f"Saved report: {directory}", flush=True)
+    if incomplete:
+        completed = ", ".join(saved) if saved else "none"
+        parser.exit(1, f"Saved reports: {completed}. Incomplete versions: {', '.join(incomplete)}. See missing-run details above.\n")
 
 
 if __name__ == "__main__":
