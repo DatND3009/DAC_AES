@@ -62,7 +62,7 @@ class CollisionActionProjection(nn.Module):
 
     def geometry(self, state, action):
         state, action = state.double(), action.double()
-        radius = action.norm(dim=-1, keepdim=True)
+        radius = torch.hypot(action[:, :1], action[:, 1:])
         direction = action / torch.where(radius > 0, radius, torch.ones_like(radius))
         default = torch.zeros_like(direction)
         default[..., 0] = 1
@@ -133,19 +133,24 @@ class RefinedDACActor(Actor):
         return torch.distributions.Normal(mean, log_std.clamp(-20.0, 2.0).exp())
 
     @staticmethod
-    def _wall_log_prob(action, axis, mean, scale):
+    def _wall_log_prob(action, axis, mean, scale, direction=None):
         # AlphaGaussianDistribution.log_prob_from_params, with an axis-aligned face.
-        v_norm = action.norm(dim=-1)
-        coss = action.gather(-1, axis).squeeze(-1).abs()/v_norm
-        darea = v_norm/coss
-        outside = radial_integral_gaussian(mean, scale.log(), torch.zeros_like(mean), action)
-        return (outside-darea.log()).unsqueeze(-1)
+        vector = action if direction is None else direction
+        length = torch.hypot(vector[:, :1], vector[:, 1:])
+        unit = vector/length
+        cosine = unit.gather(-1, axis).squeeze(-1).abs()
+        normal = action.gather(-1, axis).squeeze(-1).abs()
+        log_radius = normal.log()-cosine.log()
+        outside = radial_integral_gaussian(mean, scale.log(), torch.zeros_like(mean), action,
+                                           direction=unit, radius=normal/cosine,
+                                           log_radius=log_radius)
+        return (outside-normal.log()+2*cosine.log()).unsqueeze(-1)
 
     def log_prob(self, state, action):
         distribution = self.distribution(state)
         return self._projected_log_prob(state, action, distribution)
 
-    def _projected_log_prob(self, state, action, distribution):
+    def _projected_log_prob(self, state, action, distribution, proposal=None):
         radius, distance, axis, delta, spatial = self.processor.geometry(state, action)
         backed = self.processor.backed_delta(delta, spatial)
         at_wall = ((action.gather(-1, axis) == backed) & (radius > 0)).squeeze(-1)
@@ -154,7 +159,8 @@ class RefinedDACActor(Actor):
         contact = (action[at_wall]/contraction).scatter(-1, axis[at_wall], delta[at_wall])
         # Backoff scales a 2D face's length by contraction.
         result[at_wall] = (self._wall_log_prob(contact, axis[at_wall],
-                                              distribution.loc[at_wall], distribution.scale[at_wall])
+                                              distribution.loc[at_wall], distribution.scale[at_wall],
+                                              None if proposal is None else proposal[at_wall])
                            - contraction.log())
         supported = radius <= distance+8*torch.finfo(action.dtype).eps*radius
         return torch.where(supported, result, -math.inf)
@@ -164,5 +170,6 @@ class RefinedDACActor(Actor):
 
     def sample(self, state):
         distribution = self.distribution(state)
-        action = self.process(state, distribution.rsample())
-        return action, self._projected_log_prob(state, action, distribution)
+        proposal = distribution.rsample()
+        action = self.process(state, proposal)
+        return action, self._projected_log_prob(state, action, distribution, proposal)
