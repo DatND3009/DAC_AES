@@ -45,11 +45,25 @@ Nhánh va chạm gập phần đuôi vào dải [D-w,D], không đổi hướng.
 action cuối cùng có thể có hai tiền ảnh: một action vốn hợp lệ và một action
 đã được gập lại. Mật độ cuối cùng là tổng mật độ từ hai nhánh, có hệ số
 Jacobian đổi biến. Không lấy Gaussian.log_prob tại action đã sửa để thay cho
-mật độ sau xử lý. Phép gập liên tục, có đạo hàm trên từng nhánh; actor vẫn
-dùng reparameterization gradient của DAC qua action sau xử lý.
+mật độ sau xử lý. Khi vị trí nằm trong vùng trống và D > 0, phép gập liên tục,
+có đạo hàm trên từng nhánh; actor dùng reparameterization gradient qua action
+sau xử lý.
 
-Trong tính toán số, điểm sát đúng mặt tường được lùi một guard 1e-10 ô;
-atanh dùng miền mở với guard 1e-12. Đây là giới hạn số của công thức trên.
+Numerics version 2 bỏ guard tuyệt đối 1e-10: guard này từng biến các action
+rất nhỏ thành zero và làm mất nhánh xác suất nguồn. Công thức bán kính được
+viết lại để tránh phép trừ hai số gần bằng nhau. Nhánh lấy mẫu giữ log-density
+ổn định từ Gaussian gốc để không phải đảo atanh của một giá trị đã bão hòa.
+
+Nếu vị trí nằm đúng trên mặt tường/biên, các hướng bị chặn có D = 0 và cùng
+trở thành action zero. Khi đó log-prob tại zero là log của tổng xác suất các
+góc phần tư bị chặn, tính từ Gaussian CDF. Đây là khối xác suất, không phải
+mật độ Gaussian tại tọa độ zero. Actor dùng score-function estimator có
+baseline V tại những state này; các state trong vùng trống vẫn dùng
+reparameterization. Đạo hàm log-CDF ở đuôi âm lớn được tính ổn định bằng
+Mills ratio. atanh vẫn dùng guard miền mở 1e-12.
+
+Refine kiểm tra loss và gradient hữu hạn trước khi cập nhật bất kỳ optimizer
+nào. Không thay inf/nan bằng zero và không clip target V để che lỗi.
 
 ## Chạy và theo dõi
 
@@ -61,8 +75,8 @@ Notebook `kaggle/dac-aes.ipynb` có 6 sessions tương ứng seeds 42–47.
 Chỉ session 1 được bật ban đầu. Giữ nguyên các cell setup và credentials.
 
 - Manifest: `experiments/maze_custom_v3_refine.json`.
-- W&B group: `maze_custom_v3_refine_steady`.
-- Outputs: `results/maze_custom_v3_refine/steady/dac/seed_<seed>/`.
+- W&B group: `maze_custom_v3_refine_steady_fix2`.
+- Outputs: `results/maze_custom_v3_refine_fix2/steady/dac/seed_<seed>/`.
 - Sheet: `Maze custom v3 refine` trong workbook quản lý thực nghiệm.
 
 Log bổ sung: `train/processed_action_norm`, `train/actual_displacement_norm`,
@@ -70,3 +84,22 @@ Log bổ sung: `train/processed_action_norm`, `train/actual_displacement_norm`,
 action sau xử lý quá 1e-8, để tránh âm thầm lưu một action khác hành động đã chạy.
 
 Đây là protocol riêng revision 1; không ghi đè runs hoặc cache v3 revision 2.
+Các run fix2 có `training.action_processing_version = 2` trong W&B config.
+Chạy lại các seeds từ đầu để cùng phiên bản; group và thư mục fix2 tách khỏi
+các run refine trước bản sửa, không xóa lịch sử cũ.
+
+## Kiểm tra bản sửa numerics 2
+
+- Tái hiện lỗi trên CUDA ở seed 46, step 6719: log-prob sai -4.406e19 làm
+  target V lên 2.203e19 và bình phương sai số tràn float32.
+- Batch lỗi đã được chạy lại với loss và backward hữu hạn.
+- Seed 46 chạy lại trên RTX 4050 đến 12.000 steps, kiểm tra loss/gradient
+  ở từng update, không xuất hiện inf/nan.
+- Cả 6 seeds 42–47 qua hồi quy trên GPU: 300 updates/seed với batch lỗi,
+  thêm 40 updates/seed tại mặt tường, góc và các khoảng cách rất nhỏ tới biên.
+- Tổng khối xác suất và mật độ được kiểm tra bằng tích phân Monte Carlo;
+  đạo hàm log xác suất zero tại biên phẳng khớp giá trị sqrt(2/pi).
+
+Đây là kiểm tra hồi quy và một run CUDA ngắn, chưa phải xác nhận đủ
+6 runs × 150.000 steps. CUDA được yêu cầu khi bật training.cuda; refine
+không âm thầm chuyển sang CPU nếu cấu hình đang yêu cầu GPU.

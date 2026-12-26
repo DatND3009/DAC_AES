@@ -35,7 +35,7 @@ class MazeCustomV3Refine(MazeCustomV3):
             moving = np.abs(action) > 1e-14
             divisor = np.where(moving, action, 1.)
             a, b = (lower-start)/divisor, (upper-start)/divisor
-            inside = (start >= lower) & (start <= upper)
+            inside = (start > lower) & (start < upper)
             entry = np.where(moving, np.minimum(a,b), np.where(inside,-np.inf,np.inf)).max()
             exit_ = np.where(moving, np.maximum(a,b), np.where(inside,np.inf,-np.inf)).min()
             if exit_ > max(entry,0.)+1e-10 and entry < 1.-1e-9:

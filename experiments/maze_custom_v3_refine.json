@@ -62,7 +62,8 @@
     "backoff": 0.01,
     "log_prob": "sum_of_preimage_densities",
     "execution": "processed_displacement",
-    "replay": "processed_actions"
+    "replay": "processed_actions",
+    "numerics_version": 2
   },
   "sessions": 6,
   "runs": [
@@ -138,5 +139,7 @@
       "beta": 1.0,
       "protocol_revision": 1
     }
-  ]
+  ],
+  "wandb_group": "maze_custom_v3_refine_steady_fix2",
+  "output_dir": "results/maze_custom_v3_refine_fix2"
 }

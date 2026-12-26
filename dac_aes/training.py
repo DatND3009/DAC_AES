@@ -3,6 +3,7 @@ import random
 import sys
 from contextlib import nullcontext
 import hashlib
+import math
 from pathlib import Path
 
 import gymnasium
@@ -86,6 +87,8 @@ def train_environment(cfg, output, run):
             'replay_action': 'processed', 'loss_action': 'processed',
             'execution': 'processed_displacement_without_second_collision_projection',
             'coordinate_dtype': 'float64'}
+        metadata['action_processing']['numerics_version'] = 2
+        metadata['action_processing']['boundary_entropy'] = 'zero_atom_mass_plus_continuous_density'
     if run is not None:
         metadata["wandb_run_id"] = run.id
     (output / "run.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
@@ -165,6 +168,10 @@ def train_environment(cfg, output, run):
                     action_norm_sum = displacement_norm_sum = max_execution_error = 0.0
                     action_window = 0
                 row.update({f"target_{i}_hits": int(value) for i, value in enumerate(target_hits)})
+                nonfinite = [name for name, value in row.items()
+                             if isinstance(value, (float, np.floating)) and not math.isfinite(value)]
+                if nonfinite:
+                    raise FloatingPointError(f'Step {step}: non-finite metrics: {nonfinite}')
                 log.write(json.dumps(row, allow_nan=False) + "\n")
                 if visits is not None:
                     visits.flush()

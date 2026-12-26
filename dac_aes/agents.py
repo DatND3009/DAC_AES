@@ -7,13 +7,22 @@ from torch.nn import functional as F
 from .networks import ActionValue, Actor, DACActor, SAC2018Actor, mlp
 
 
-def optimize_all(updates):
+def optimize_all(updates, *, check_finite=False):
     """Compute all gradients before changing parameters, as in the TF graphs."""
     gradients = []
+    if check_finite:
+        finite = torch.stack([torch.isfinite(loss).all() for _, loss in updates])
+        if not finite.all().item():
+            bad = torch.where(~finite)[0].tolist()
+            raise FloatingPointError(f'Non-finite loss before optimizer step: indices {bad}')
     for index, (optimizer, loss) in enumerate(updates):
         parameters = [p for group in optimizer.param_groups for p in group["params"]]
         grads = torch.autograd.grad(loss, parameters, retain_graph=index + 1 < len(updates))
         gradients.append((optimizer, parameters, grads))
+    if check_finite:
+        finite = torch.stack([torch.isfinite(g).all() for _, _, grads in gradients for g in grads])
+        if not finite.all().item():
+            raise FloatingPointError('Non-finite gradient before optimizer step; parameters were not updated')
     for optimizer, parameters, grads in gradients:
         optimizer.zero_grad(set_to_none=True)
         for parameter, grad in zip(parameters, grads):
@@ -193,6 +202,9 @@ class DAC(ActorCritic):
     def scaled_reward(self, reward):
         return reward / self.temperature if self.reward_normalized else reward
 
+    def actor_objective(self, state, action, log_pi, log_ratio, q):
+        return (self.entropy_weight*self.rho*(log_pi-log_ratio)-q).mean()
+
     def update(self, batch, step):
         state, action, reward, next_state, done = batch
         with torch.no_grad():
@@ -222,12 +234,12 @@ class DAC(ActorCritic):
             value_target = torch.minimum(q1_pi, q2_pi) + self.entropy_weight * entropy
         value_loss = 0.5 * F.mse_loss(self.value(state), value_target)
         # The paper specifies clipped double Q for the actor as well as V.
-        actor_loss = (self.entropy_weight * self.rho * (log_pi - log_ratio_pi)
-                      - torch.minimum(q1_pi, q2_pi)).mean()
+        actor_loss = self.actor_objective(state, new_action, log_pi, log_ratio_pi,
+                                          torch.minimum(q1_pi, q2_pi))
         updates = [(self.q_opt, critic_loss), (self.actor_opt, actor_loss),
                    (self.value_opt, value_loss), (self.ratio_opt, ratio_loss)]
         updates.extend(self.temperature_updates(entropy))
-        optimize_all(updates)
+        optimize_all(updates, check_finite=getattr(self, 'check_finite', False))
         soft_update(self.value, self.value_target, self.config.tau)
         self.losses = {"critic_loss": critic_loss.detach(), "actor_loss": actor_loss.detach(),
                        "value_loss": value_loss.detach(), "ratio_loss": ratio_loss.detach(),
@@ -236,8 +248,22 @@ class DAC(ActorCritic):
 
 class DACRefine(DAC):
     from .action_processing import RefinedDACActor as actor_type
+    check_finite = True
+
+    def actor_objective(self, state, action, log_pi, log_ratio, q):
+        terms = self.entropy_weight*self.rho*(log_pi-log_ratio)-q
+        at_boundary = self.actor.processor.boundary_quadrants(state).any(-1)
+        if not at_boundary.any().item():
+            return terms.mean()
+        source = tuple(t[at_boundary] for t in self.actor._sample_source)
+        score = self.actor.log_prob(state[at_boundary], action[at_boundary].detach(), source=source)
+        with torch.no_grad():
+            advantage = terms[at_boundary]+self.value(state[at_boundary])
+        return (terms[~at_boundary].sum()+(score*advantage).sum())/len(state)
 
     def configure_environment(self, env):
+        if getattr(self.config, 'cuda', False) and torch.device(self.device).type != 'cuda':
+            raise RuntimeError('Refine requested CUDA but PyTorch cannot use it; CPU fallback is disabled')
         self.actor.configure(env.make_action_processor().to(self.device))
 
     @torch.no_grad()
