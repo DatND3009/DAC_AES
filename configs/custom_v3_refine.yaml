@@ -4,8 +4,9 @@ defaults:
   - override variant: refine/dac
   - _self_
 
-output_dir: results/maze_custom_v3_refine_fix2
+output_dir: results/maze_custom_v3_refine_salpha
 training:
-  action_processing_version: 4
+  action_processing_version: 7
+  action_processing_method: salpha
 wandb_cfg:
-  group: maze_custom_v3_refine_${mode.name}_fix2
+  group: maze_custom_v3_refine_${mode.name}_salpha

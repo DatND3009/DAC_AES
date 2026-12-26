@@ -1,121 +1,80 @@
-# Maze custom v3 refine
+# Maze custom v3 refine — SAlpha
 
-90 runs = 5 model × 3 mode × 6 seeds (42–47), 150.000 steps/run.
-Toàn bộ `maze_431`–`maze_520` chia thành 15 notebook sessions,
-mỗi session 6 seeds của một model/mode, chạy tuần tự và dừng nếu một run lỗi.
+90 runs gồm 5 model × 3 mode × 6 seeds (42–47), 150.000 steps/run.
+Đợt đầu bật DAC–steady seeds 42, 43, 44 (maze_431–maze_433) trong một
+session, một dòng lệnh. Các session tiếp theo đang comment trong notebook.
 
-Các model: SAC v2, DAC, DAC dynamic beta, DAC dynamic alpha,
-DAC dynamic alpha+beta. DAC cố định alpha = 0.5, beta = 1, reward/beta.
-Dynamic beta giữ alpha = 0.5; dynamic alpha giữ beta = 1.
-Dynamic alpha+beta học cả hai; SAC dùng automatic temperature.
+Hai target ở phòng phải và phòng trên, fixed tại (75,25), (25,75).
+Vào target nhận +1, kết thúc episode và reset về (0.5,0.5).
+Đồng hồ train tiếp tục tới 150k steps qua các lần reset.
 
-Giữ setting v3 hai target: (75,25), (25,75), reward +1 khi vào target,
-kết thúc episode rồi reset về (0.5,0.5). Không timeout episode.
-Không thêm reward exploration hoặc phạt collision.
+- steady giữ cửa và target cố định.
+- drift_fixed giữ target cố định, đổi cửa tại 30k/60k/90k/120k.
+- drift_random dùng cùng lịch cửa và random lại hai target sau reward/reset.
 
-- `steady`: target cố định toàn run, cửa tĩnh.
-- `drift_random`: cửa abrupt tại 30k/60k/90k/120k; random lại cả hai
-  target mỗi lần ăn reward rồi reset. Target giữ nguyên giữa hai lần reset.
-- `drift_fixed`: cùng cơ chế cửa abrupt; target cố định toàn run.
+SAC v2 và bốn bản DAC dùng cùng SAlpha. DAC cố định alpha = 0.5,
+beta = 1. Dynamic beta giữ alpha = 0.5. Dynamic alpha giữ beta = 1.
+Dynamic alpha+beta học cả hai. Cấu hình mạng và optimizer giữ theo manifest.
 
-Mỗi lần drift, bốn cửa lấy mẫu độc lập theo lịch seed như custom v3,
-rộng 10 ô, nhảy 15–32 ô. Giữ cách đưa vị trí về ô trống gần nhất nếu
-cửa đóng trùm lên agent, như v3 hiện tại. Cập nhật layout và vị trí trước
-khi policy lấy mẫu để displacement được thực hiện đúng bằng action đã xử lý.
+## SAlpha trong maze
 
-## Action sau xử lý
+Nguồn là Kasaura et al., IEEE RA-L 2023, mục III-C.2, phương trình (15),
+https://arxiv.org/html/2304.08743#S3.SS3.SSS2.
 
-Một processor dùng chung xử lý action lúc warm-up, lúc tương tác và lúc
-actor lấy mẫu trong update. Action được xử lý trước khi đưa vào environment.
-Environment thực hiện trực tiếp displacement đó; không chạy
-thêm một lần chiếu va chạm của GridMap lên action đã xử lý.
+Theo cách lấy mẫu của SAlpha trong paper, actor lấy Gaussian trực tiếp rồi
+chiếu dọc tia từ action zero. Miền hợp lệ là displacement trong [-1,1]²
+trước vật cản đầu tiên. Nếu mẫu vượt miền hợp lệ, cả dx và dy được rút
+cùng tỷ lệ tới điểm chạm rồi lùi trên cùng tia. Khoảng lùi theo phương
+vuông góc mặt tường tối đa 0.0001 ô, không quá nửa khoảng cách còn lại.
+nextafter hướng về zero giữ phép làm tròn ở phía trong. Chỉ tường vật lý
+có khoảng lùi này, biên action [-1,1] vẫn chiếu đúng biên.
+Ngưỡng kiểm tra va chạm vẫn là tường thật, không phải mặt đã lùi.
+Warm-up dùng cùng processor.
+Môi trường, replay, Q và ratio dùng action cuối.
 
-Các thành phần sau dùng action sau xử lý:
+Log-prob gồm hai trường hợp.
 
-- Replay, Q1/Q2 và các Q target liên quan.
-- Ratio network cho cả policy sample và replay sample.
-- Actor loss, value target, policy entropy và mixture entropy.
-- Log-prob của cả policy sample mới và action lấy từ replay.
+- Trong miền trống dùng mật độ Gaussian 2D.
+- Trên mặt tường hoặc biên action dùng mật độ dọc mặt. Tại điểm chạm b,
+  q(b) = |b_normal| × integral từ 1 đến vô cực của t × p(t b) dt.
+  Tích phân Gaussian 2D được tính giải tích trong log-space. Nếu điểm
+  cuối a = k b do lùi khỏi tường, mật độ trên mặt lùi là q(b)/k vì
+  chiều dài mặt được co theo k. Code dùng log q(b) - log k. Không lấy
+  mật độ Gaussian tại a thay cho tích phân.
 
-Tọa độ và action được giữ float64 trong geometry, environment và replay.
-Neural networks vẫn tính float32. Các protocol cũ giữ replay float32 và core
-chuyển động cũ.
+Đã bỏ nhánh tổng xác suất các hướng bị chặn tại action zero.
 
-## Action tại điểm chạm và epsilon
+Khoảng lùi và hệ số đổi mật độ là phần ghép SAlpha với cách xử lý tường
+của maze. Không phải bản sao nguyên xi môi trường của paper.
+Phần entropy ghép diện tích trong miền và chiều dài mặt với trọng số 1.
+Hàm radial_integral_gaussian và các hằng số trong dac_aes/salpha.py được
+lấy nguyên từ alpha_distribution.py của tác giả, commit
+c6c09f8c22740c40b573f7e04afd37288cb0b31e. Giữ epsilon=1e-300 và phép
+tính erf của mã gốc. Đã bỏ backward log-CDF và khai triển đuôi tự viết.
+Nguồn: https://github.com/omron-sinicx/action-constrained-RL-benchmark/blob/c6c09f8c22740c40b573f7e04afd37288cb0b31e/action_constrained_rl/nn/additional_layers/alpha_distribution.py.
+Giấy phép gốc tại licenses/SAlpha-MIT.txt.
+Phần ghép dùng darea của AlphaGaussianDistribution cho mặt ngang/dọc
+của maze, cộng hệ số đổi mật độ do khoảng lùi đã nêu ở trên. Không lấy
+toàn bộ SB3 training pipeline hoặc thay loss DAC bằng loss SAC.
+Tọa độ, sampling và log-prob dùng float64, mạng tính
+float32. MSE refine bình phương ở float64. Gradient đi qua action sau
+chiếu theo cách reparameterization của bản SAlpha.
+Replay lưu phase để transition được chấm theo layout cửa lúc thu mẫu.
 
-Actor lấy mẫu Gaussian rồi qua tanh. Nếu đoạn di chuyển xuyên tường,
-processor cắt đoạn tại điểm chạm đầu tiên và trả `(dx, dy)` tới điểm đó.
-Nếu đã sát tường và hướng vào tường thì displacement bằng zero.
+## Cấu hình chạy
 
-Với action đã cắt `a`, dùng `z = atanh(a)` và `epsilon = (z - mean) / std`
-để tính log-prob Gaussian với Jacobian tanh như thường. Đây là log-prob
-Gaussian đánh giá tại action đã sửa. Khi action hợp lệ từ đầu, sample giữ
-latent gốc. Với replay, actor tính log-prob từ action đã lưu. Gradient
-actor đi qua action đã xử lý theo reparameterization.
+Protocol vẫn là maze_custom_v3_refine, revision 1.
+W&B config ghi training.action_processing_method=salpha và
+training.action_processing_version=7. env.wall_backoff=0.0001.
 
-`atanh` dùng giá trị float64 kế sát biên khi action bằng `±1`. Log-prob
-và MSE refine dùng float64 để tránh tràn khi bình phương giá trị lớn.
+- Manifest tại experiments/maze_custom_v3_refine.json.
+- Notebook tại kaggle/dac-aes.ipynb.
+- W&B group là maze_custom_v3_refine_<mode>_salpha.
+- Thư mục là results/maze_custom_v3_refine_salpha/<mode>/<model>/seed_<seed>/.
+- Tab là Maze custom v3 refine trong DAC_AES Exps.xlsx.
 
-Replay của refine lưu thêm phase cửa cho mỗi transition. Khi tính loss,
-processor dùng layout lúc thu transition đó, kể cả khi batch trộn nhiều
-phase. Phase chỉ là thông tin nội bộ của processor; observation và đầu vào
-network vẫn chỉ là (x,y). Không xử lý lại action replay theo layout hiện tại.
-
-Kiểm tra loss, gradient và đường đi va chạm được thực hiện ngoài vòng train.
-Không thay inf/nan bằng zero và không clip target V để che lỗi.
-
-## Chạy và theo dõi
-
-```sh
-python train.py --config-name custom_v3_refine variant=refine/sac mode=steady seed=42 wandb_cfg.run_name=maze_437
-```
-
-Notebook `kaggle/dac-aes.ipynb` có 15 sessions, mỗi session đủ seeds 42–47.
-Chỉ session 1 được bật ban đầu. Giữ nguyên các cell setup và credentials.
-Mỗi session là một dòng lệnh nối sáu runs bằng `&&`; lỗi một run thì dừng.
-
-- Manifest: `experiments/maze_custom_v3_refine.json`.
-- W&B group: `maze_custom_v3_refine_<mode>_fix2`.
-- Outputs: `results/maze_custom_v3_refine_fix2/<mode>/<model>/seed_<seed>/`.
-- Sheet: `Maze custom v3 refine` trong workbook quản lý thực nghiệm.
-
-Vòng train không quét loss/gradient tìm inf/nan, kiểm tra lại đường đi,
-hoặc tính các metric chẩn đoán displacement ở từng step.
-
-Đây là protocol riêng revision 1; không ghi đè runs hoặc cache v3 revision 2.
-W&B config dùng `training.action_processing_version = 4` cho bản cắt tại
-tường và tính lại epsilon. Giữ tên group để tra cứu các runs theo cùng ID.
-Group và thư mục fix2 tách khỏi các run refine trước bản sửa.
-Giữ nguyên ID, cấu hình thực nghiệm và đường dẫn của cả 90 runs.
-Khi tương tác, policy chỉ lấy action sau xử lý; không tính log-prob rồi bỏ đi.
-Log-prob vẫn được tính trong các loss cần dùng.
-
-## Kiểm tra bản sửa numerics 2
-
-- Tái hiện lỗi trên CUDA ở seed 46, step 6719: log-prob sai -4.406e19 làm
-  target V lên 2.203e19 và bình phương sai số tràn float32.
-- Batch lỗi đã được chạy lại với loss và backward hữu hạn.
-- Seed 46 chạy lại trên RTX 4050 đến 12.000 steps, kiểm tra loss/gradient
-  ở từng update, không xuất hiện inf/nan.
-- Cả 6 seeds 42–47 qua hồi quy trên GPU: 300 updates/seed với batch lỗi,
-  thêm 40 updates/seed tại mặt tường, góc và các khoảng cách rất nhỏ tới biên.
-- Tổng khối xác suất và mật độ được kiểm tra bằng tích phân Monte Carlo;
-  đạo hàm log xác suất zero tại biên phẳng khớp giá trị sqrt(2/pi).
-
-Đây là kiểm tra hồi quy và một run CUDA ngắn, chưa phải xác nhận đủ
-6 runs × 150.000 steps. CUDA được yêu cầu khi bật training.cuda; refine
-không âm thầm chuyển sang CPU nếu cấu hình đang yêu cầu GPU.
-
-## Kiểm tra 90 runs ở bản gập trước đây
-
-- Đối chiếu lịch cửa và target với v3 ở cả 3 modes × 6 seeds; kiểm tra
-  reset giữ clock, random target theo episode và đưa agent khỏi cửa đóng.
-- Cả 15 model/mode qua 24 updates CUDA/batch 256, trộn các phase replay,
-  gồm state đúng trên biên, góc và vị trí từng gây lỗi numerics.
-- Vòng train thực chạy ngắn trên CUDA ở cả 3 modes, qua bốn lần drift
-  với mốc rút ngắn; loss, gradient, JSON log và displacement đều hợp lệ.
-- DAC–steady sau refactor cho loss và toàn bộ tham số network sau một
-  update giống hệt bản trước. Giữ sự kiện đổi cửa khi reward trùng mốc drift.
-- Đối chiếu đủ 90 lệnh notebook với manifest: không trùng ID, 15 sessions,
-  mỗi session một dòng lệnh chạy 6 seeds. Các kiểm tra ngắn không thay cho
-  chạy đủ 150k steps.
+90 mã runs là maze_431–maze_520. Notebook tách DAC–steady thành 3 seeds
+đầu và 3 seeds còn lại, tiếp theo là 14 nhóm sáu seeds, tổng 16 session.
+Chỉ session đầu đang bật. Mỗi session dùng một dòng lệnh nối bằng &&.
+Đã đối chiếu cú pháp, ID và cấu hình bằng đọc tĩnh. Bản SAlpha này chưa
+được chạy train hoặc kiểm thử số trên máy.

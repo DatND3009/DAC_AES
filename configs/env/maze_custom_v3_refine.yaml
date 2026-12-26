@@ -1,5 +1,6 @@
 _target_: dac_aes.environments.MazeCustomV3Refine
 protocol_revision: 1
+wall_backoff: 0.0001
 episode_length: null
 door_drift: ${mode.door_drift}
 target_mode: ${mode.target_mode}

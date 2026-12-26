@@ -82,8 +82,14 @@ def train_environment(cfg, output, run):
                                      "encoding": "cell_id = y * width + x; one post-action visit per step"}
     if hasattr(agent, 'process_action'):
         metadata['action_processing'] = {
-            'method': 'first_wall_contact',
-            'log_prob': 'squashed_gaussian_at_refined_action',
+            'method': 'salpha_first_contact_backoff',
+            'proposal': 'diagonal_gaussian',
+            'log_prob': 'gaussian_interior_radial_face_integral_backoff_jacobian',
+            'wall_backoff': env.wall_backoff,
+            'wall_backoff_near_wall': 'half_remaining_normal_distance',
+            'density_source': 'omron-sinicx/action-constrained-RL-benchmark@c6c09f8c22740c40b573f7e04afd37288cb0b31e',
+            'density_function': 'alpha_distribution.radial_integral_gaussian',
+            'action_bounds': [-1, 1],
             'replay_action': 'processed', 'loss_action': 'processed',
             'execution': 'processed_displacement_without_second_collision_projection',
             'coordinate_dtype': 'float64'}

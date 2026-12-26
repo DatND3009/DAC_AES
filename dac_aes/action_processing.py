@@ -6,6 +6,7 @@ import torch
 from torch import nn
 
 from .networks import Actor
+from .salpha import radial_integral_gaussian
 
 
 def obstacle_rectangles(mask):
@@ -23,8 +24,11 @@ def obstacle_rectangles(mask):
 
 
 class CollisionActionProjection(nn.Module):
-    def __init__(self, mask, phase_masks=None):
+    def __init__(self, mask, phase_masks=None, wall_backoff=1e-4):
         super().__init__()
+        if not math.isfinite(wall_backoff) or wall_backoff <= 0:
+            raise ValueError('SAlpha wall_backoff must be finite and positive')
+        self.wall_backoff = wall_backoff
         rectangles = torch.tensor(obstacle_rectangles(mask), dtype=torch.float64).reshape(-1, 4)
         self.register_buffer('rectangles', rectangles)
         self.batch_phases = None
@@ -65,11 +69,13 @@ class CollisionActionProjection(nn.Module):
         direction = torch.where(radius > 0, direction, default)
         moving = direction != 0
         divisor = torch.where(moving, direction, torch.ones_like(direction))
-        outer_delta = torch.where(direction > 0, self.bounds-state, -state)
+        spatial_delta = torch.where(direction > 0, self.bounds-state, -state)
+        outer_delta = spatial_delta.clamp(-1.0, 1.0)
         outer = outer_delta / divisor
         outer = torch.where(moving, outer, torch.full_like(outer, math.inf))
         distance, axis = outer.min(dim=-1, keepdim=True)
         delta = outer_delta.gather(-1, axis)
+        spatial = (spatial_delta.abs() <= 1.0).gather(-1, axis)
         if len(self.rectangles):
             rectangles = self._rectangles()
             low, high = rectangles[..., :2], rectangles[..., 2:]
@@ -87,16 +93,27 @@ class CollisionActionProjection(nn.Module):
             wall_distance, wall = torch.where(hit, entry, math.inf).min(-1, keepdim=True)
             wall_axis = entry_axis.gather(-1, wall)
             wall_delta = near_delta.gather(-2, wall.unsqueeze(-1).expand(-1, -1, 2)).squeeze(-2)
-            closer = wall_distance < distance
+            closer = wall_distance <= distance
             distance = torch.where(closer, wall_distance, distance)
             axis = torch.where(closer, wall_axis, axis)
             delta = torch.where(closer, wall_delta.gather(-1, wall_axis), delta)
-        return radius > distance, axis, delta
+            spatial = spatial | closer
+        return radius, distance, axis, delta, spatial
+
+    def backed_delta(self, delta, spatial):
+        setback = torch.minimum(torch.full_like(delta, self.wall_backoff), delta.abs()*0.5)
+        backed = delta-delta.sign()*setback
+        backed = torch.nextafter(backed, torch.zeros_like(backed))
+        return torch.where(spatial, backed, delta)
 
     def forward(self, state, proposed):
         proposed = proposed.double()
         with torch.no_grad():
-            collision, axis, delta = self.geometry(state, proposed)
+            radius, distance, axis, delta, spatial = self.geometry(state, proposed)
+            end_normal = (state+proposed).gather(-1, axis)
+            wall_normal = state.gather(-1, axis)+delta
+            collision = (radius > distance) | (spatial & (end_normal == wall_normal))
+            delta = self.backed_delta(delta, spatial)
         normal = proposed.gather(-1, axis)
         denominator = torch.where(collision, normal, 1.0)
         wall_delta = torch.where(collision, delta, 0.0)
@@ -105,36 +122,47 @@ class CollisionActionProjection(nn.Module):
 
 
 class RefinedDACActor(Actor):
-    _open_one = math.nextafter(1.0, 0.0)
-
     def configure(self, processor):
         self.processor = processor
 
     def process(self, state, proposed):
         return self.processor(state, proposed)
 
-    def _pre_tanh(self, action):
-        return action.double().clamp(-self._open_one, self._open_one).atanh()
+    def distribution(self, state):
+        mean, log_std = self.model(state).double().chunk(2, dim=-1)
+        return torch.distributions.Normal(mean, log_std.clamp(-20.0, 2.0).exp())
 
     @staticmethod
-    def _log_prob_from_latent(latent, distribution):
-        mean, scale = distribution.loc.double(), distribution.scale.double()
-        epsilon = (latent-mean)/scale
-        log_gaussian = -0.5*(epsilon.square()+math.log(2.0*math.pi)) - scale.log()
-        log_jacobian = 2.0*(math.log(2.0)-latent-torch.nn.functional.softplus(-2.0*latent))
-        return (log_gaussian-log_jacobian).sum(-1, keepdim=True)
+    def _wall_log_prob(action, axis, mean, scale):
+        # AlphaGaussianDistribution.log_prob_from_params, with an axis-aligned face.
+        v_norm = action.norm(dim=-1)
+        coss = action.gather(-1, axis).squeeze(-1).abs()/v_norm
+        darea = v_norm/coss
+        outside = radial_integral_gaussian(mean, scale.log(), torch.zeros_like(mean), action)
+        return (outside-darea.log()).unsqueeze(-1)
 
     def log_prob(self, state, action):
-        return self._log_prob_from_latent(self._pre_tanh(action), self.distribution(state))
+        distribution = self.distribution(state)
+        return self._projected_log_prob(state, action, distribution)
+
+    def _projected_log_prob(self, state, action, distribution):
+        radius, distance, axis, delta, spatial = self.processor.geometry(state, action)
+        backed = self.processor.backed_delta(delta, spatial)
+        at_wall = ((action.gather(-1, axis) == backed) & (radius > 0)).squeeze(-1)
+        result = distribution.log_prob(action).sum(-1, keepdim=True)
+        contraction = backed[at_wall]/delta[at_wall]
+        contact = (action[at_wall]/contraction).scatter(-1, axis[at_wall], delta[at_wall])
+        # Backoff scales a 2D face's length by contraction.
+        result[at_wall] = (self._wall_log_prob(contact, axis[at_wall],
+                                              distribution.loc[at_wall], distribution.scale[at_wall])
+                           - contraction.log())
+        supported = radius <= distance+8*torch.finfo(action.dtype).eps*radius
+        return torch.where(supported, result, -math.inf)
 
     def sample_action(self, state):
-        return self.process(state, self.distribution(state).rsample().double().tanh())
+        return self.process(state, self.distribution(state).rsample())
 
     def sample(self, state):
         distribution = self.distribution(state)
-        latent = distribution.rsample().double()
-        proposal = latent.tanh()
-        action = self.process(state, proposal)
-        refined = (action != proposal).any(-1, keepdim=True)
-        final_latent = torch.where(refined, self._pre_tanh(action), latent)
-        return action, self._log_prob_from_latent(final_latent, distribution)
+        action = self.process(state, distribution.rsample())
+        return action, self._projected_log_prob(state, action, distribution)

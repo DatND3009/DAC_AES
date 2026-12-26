@@ -1,6 +1,6 @@
 {
   "protocol": "maze_custom_v3_refine",
-  "description": "Five collision-refined models, three modes, six seeds: 90 runs in 15 sessions",
+  "description": "SAlpha for five models, three modes, six seeds; initial trial is DAC steady seeds 42, 43, 44",
   "total_steps": 150000,
   "episode_length": null,
   "target_count": 2,
@@ -64,14 +64,24 @@
   "episode_end": "target_hit",
   "target_resampling": "on_reward_reset_in_drift_random",
   "action_processing": {
-    "method": "first_wall_contact",
-    "log_prob": "squashed_gaussian_at_refined_action",
+    "method": "salpha_first_contact_backoff",
+    "log_prob": "gaussian_interior_radial_face_integral_backoff_jacobian",
     "execution": "processed_displacement",
     "replay": "processed_actions",
-    "numerics_version": 4,
-    "replay_geometry": "layout_at_collection_for_each_transition"
+    "numerics_version": 7,
+    "replay_geometry": "layout_at_collection_for_each_transition",
+    "proposal": "diagonal_gaussian",
+    "action_bounds": [
+      -1,
+      1
+    ],
+    "wall_backoff": 0.0001,
+    "wall_backoff_near_wall": "half_remaining_normal_distance",
+    "density_source": "omron-sinicx/action-constrained-RL-benchmark@c6c09f8c22740c40b573f7e04afd37288cb0b31e",
+    "density_function": "alpha_distribution.radial_integral_gaussian",
+    "density_epsilon": 1e-300
   },
-  "sessions": 15,
+  "sessions": 16,
   "runs": [
     {
       "run_id": "maze_431",
@@ -1154,7 +1164,38 @@
       "protocol_revision": 1
     }
   ],
-  "wandb_group": "maze_custom_v3_refine_${mode.name}_fix2",
-  "output_dir": "results/maze_custom_v3_refine_fix2",
-  "runs_per_session": 6
+  "wandb_group": "maze_custom_v3_refine_${mode.name}_salpha",
+  "output_dir": "results/maze_custom_v3_refine_salpha",
+  "initial_trial": {
+    "model": "dac",
+    "mode": "steady",
+    "seeds": [
+      42,
+      43,
+      44
+    ],
+    "run_ids": [
+      "maze_431",
+      "maze_432",
+      "maze_433"
+    ]
+  },
+  "session_sizes": [
+    3,
+    3,
+    6,
+    6,
+    6,
+    6,
+    6,
+    6,
+    6,
+    6,
+    6,
+    6,
+    6,
+    6,
+    6,
+    6
+  ]
 }

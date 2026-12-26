@@ -10,11 +10,12 @@ class MazeCustomV3Refine(MazeCustomV3):
     layout = 'maze_custom_v3_refine'
     observation_dtype = np.float64
 
-    def __init__(self, *, protocol_revision=1, door_drift=False, target_mode='fixed', **kwargs):
+    def __init__(self, *, protocol_revision=1, door_drift=False, target_mode='fixed', wall_backoff=1e-4, **kwargs):
         if protocol_revision != 1:
             raise ValueError('v3 refine requires protocol_revision=1')
         super().__init__(protocol_revision=2, door_drift=door_drift, target_mode=target_mode, **kwargs)
         self.protocol_revision = protocol_revision
+        self.wall_backoff = wall_backoff
         self.observation_space = gym.spaces.Box(0., 100., shape=(2,), dtype=np.float64)
         self.coordinate_dtype = np.float64
         self._pending_drift = {}
@@ -42,7 +43,7 @@ class MazeCustomV3Refine(MazeCustomV3):
                 horizontal_wall[:48, :] = horizontal_wall[53:, :] = False
                 vertical_wall[:, :48] = vertical_wall[:, 53:] = False
                 masks.append(horizontal_wall | vertical_wall)
-        return CollisionActionProjection(self.obstacle_mask, masks)
+        return CollisionActionProjection(self.obstacle_mask, masks, self.wall_backoff)
 
     def prepare_step(self):
         phase = sum(self.steps >= boundary for boundary in self.drift_steps) if self.door_drift else 0
