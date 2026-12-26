@@ -6,7 +6,7 @@
 
 import numpy as np
 import torch as th
-from torch.special import erf
+from torch.special import erfc
 
 sqrt2 = np.sqrt(2.)
 log2 = np.log(2.)
@@ -38,7 +38,8 @@ def radial_integral_gaussian(means, log_std, centers, v, epsilon:float = 1e-300)
     IA = A**-1
     BA = IA*B
     D = IA*th.exp(-(A+B)**2)
-    E = sqrtpi * (erf(A+B)-1.)
+    # Equivalent to erf(x)-1, without subtracting two nearly equal values.
+    E = -sqrtpi * erfc(A+B)
     if dim == 1:
         log_prob += th.log(-IA*E + epsilon) - log2
     elif dim == 2:
