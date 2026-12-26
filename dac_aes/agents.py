@@ -234,6 +234,25 @@ class DAC(ActorCritic):
                        "mixture_entropy": entropy.mean(), "policy_entropy": -log_pi.detach().mean()}
 
 
+class DACRefine(DAC):
+    from .action_processing import RefinedDACActor as actor_type
+
+    def configure_environment(self, env):
+        self.actor.configure(env.make_action_processor().to(self.device))
+
+    @torch.no_grad()
+    def action(self, state):
+        state = torch.as_tensor(state, dtype=torch.float64, device=self.device).unsqueeze(0)
+        action, _ = self.actor.sample(state)
+        return action[0].cpu().numpy()
+
+    @torch.no_grad()
+    def process_action(self, state, action):
+        state = torch.as_tensor(state, dtype=torch.float64, device=self.device).unsqueeze(0)
+        action = torch.as_tensor(action, dtype=torch.float64, device=self.device).unsqueeze(0)
+        return self.actor.process(state, action)[0].cpu().numpy()
+
+
 class DACDynamicAlpha(DAC):
     """State-dependent mixture alpha (DAC Appendix C.1); fixed beta.
 

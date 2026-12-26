@@ -59,7 +59,10 @@ def train_environment(cfg, output, run):
     agent_spec = OmegaConf.create(OmegaConf.to_container(cfg.variant.agent, resolve=True))
     agent_spec.config = agent_config
     agent = instantiate(agent_spec, device=device)
-    replay = ReplayBuffer(tr.buffer_size, cfg.seed, device, observation_dim, action_dim)
+    if hasattr(agent, 'configure_environment'):
+        agent.configure_environment(env)
+    replay = ReplayBuffer(tr.buffer_size, cfg.seed, device, observation_dim, action_dim,
+                          coordinate_dtype=getattr(env, 'coordinate_dtype', np.float32))
     coverage = Coverage(env, tr.total_steps)
 
     output.mkdir(parents=True, exist_ok=False)
@@ -76,6 +79,13 @@ def train_environment(cfg, output, run):
     if coverage.enabled:
         metadata["visit_history"] = {"file": "visited_cells.npy", "grid_shape": list(coverage.shape),
                                      "encoding": "cell_id = y * width + x; one post-action visit per step"}
+    if hasattr(agent, 'process_action'):
+        metadata['action_processing'] = {
+            'method': 'radial_collision_fold', 'backoff': env.action_backoff,
+            'log_prob': 'sum_density_over_identity_and_folded_preimages',
+            'replay_action': 'processed', 'loss_action': 'processed',
+            'execution': 'processed_displacement_without_second_collision_projection',
+            'coordinate_dtype': 'float64'}
     if run is not None:
         metadata["wandb_run_id"] = run.id
     (output / "run.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
@@ -84,6 +94,8 @@ def train_environment(cfg, output, run):
     snapshots = set(tr.heatmap_steps) | set(coverage.phase_starts[1:]) | {tr.total_steps}
     total_reward = episode_reward = 0.0
     episode_length = completed_episodes = 0
+    action_norm_sum = displacement_norm_sum = max_execution_error = 0.0
+    action_window = 0
     target_hits = np.zeros(len(getattr(env, "target_cells", [])), dtype=int)
 
     def write_episode(log, step, event, **values):
@@ -101,7 +113,18 @@ def train_environment(cfg, output, run):
         for step in range(1, tr.total_steps + 1):
             # The upstream maze exposes raw (x, y); no extra rescaling is applied.
             action = env.action_space.sample() if step <= tr.learning_starts else agent.action(state)
+            if step <= tr.learning_starts and hasattr(agent, 'process_action'):
+                action = agent.process_action(state, action)
             next_state, reward, terminated, truncated, info = env.step(action)
+            if hasattr(agent, 'process_action'):
+                displacement = next_state-state
+                error = float(np.max(np.abs(displacement-action)))
+                if error > 1e-8:
+                    raise RuntimeError('Executed displacement differs from the processed policy action')
+                action_norm_sum += float(np.linalg.norm(action))
+                displacement_norm_sum += float(np.linalg.norm(displacement))
+                max_execution_error = max(max_execution_error, error)
+                action_window += 1
             replay.add(state, action, reward, next_state, terminated)
 
             cell = coverage.record(next_state, info, step)
@@ -135,6 +158,12 @@ def train_environment(cfg, output, run):
             if step % tr.log_every == 0 or step in snapshots:
                 row = {"step": step, **coverage.metrics(info), "total_reward": total_reward,
                        "completed_episodes": completed_episodes, **agent.metrics()}
+                if action_window:
+                    row.update(processed_action_norm=action_norm_sum/action_window,
+                               actual_displacement_norm=displacement_norm_sum/action_window,
+                               max_action_execution_error=max_execution_error)
+                    action_norm_sum = displacement_norm_sum = max_execution_error = 0.0
+                    action_window = 0
                 row.update({f"target_{i}_hits": int(value) for i, value in enumerate(target_hits)})
                 log.write(json.dumps(row, allow_nan=False) + "\n")
                 if visits is not None:

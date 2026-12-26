@@ -2,305 +2,279 @@ import argparse
 import csv
 import hashlib
 import json
-import math
 import os
-import posixpath
 import re
-import xml.etree.ElementTree as ET
-from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
-from zipfile import ZipFile
+from types import SimpleNamespace
 
 import numpy as np
 
+if __package__:
+    from . import draft1 as curves
+else:
+    import draft1 as curves
+
 
 API_KEY = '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'
-BASE_URL = "https://api.forge.coreweave.com"
-PROJECT = "datndteam/DAC_AES"
+BASE_URL = curves.BASE_URL
+PROJECT = curves.PROJECT
 ROOT = Path(__file__).resolve().parents[1]
-WORKBOOK = ROOT / "DAC_AES Exps.xlsx"
-CACHE_DIR = ROOT / "results" / "wandb_cache" / "dac_four_rooms"
+PROTOCOL = curves.PROTOCOL
+STEP = 150_000
+MODELS = curves.MODELS
+MODES = curves.MODES
+LABELS = curves.ROW_LABELS
+ARTIFACTS_DIR = curves.CACHE_ROOT / PROTOCOL / "artifacts"
 REPORTS_ROOT = ROOT / "reports"
-METRIC = "exploration/visited_cells"
-STEP = 300_000
-SEEDS = set(range(42, 72))
-MODELS = ("sac", "sac_2018", "dac", "dac_dynamic_beta", "dac_dynamic_alpha", "dac_dynamic_alpha_beta")
-LABELS = {"sac": "SAC v2", "sac_2018": "SAC 2018", "dac": "DAC",
-          "dac_dynamic_beta": "DAC dynamic beta", "dac_dynamic_alpha": "DAC dynamic alpha",
-          "dac_dynamic_alpha_beta": "DAC dynamic alpha+beta"}
-COLORS = ("#1f77b4", "#9467bd", "#ff7f0e", "#2ca02c", "#d62728", "#8c564b")
 
 
-def get_api(api_key=None):
+def get_api():
     import wandb
 
-    key = (api_key or os.environ.get("WANDB_API_KEY") or API_KEY).strip()
+    key = (os.environ.get("WANDB_API_KEY") or API_KEY).strip()
     if not key:
-        raise RuntimeError("Set API_KEY in the current draft script or WANDB_API_KEY")
+        raise RuntimeError("Set API_KEY in draft/draft.py or WANDB_API_KEY")
     return wandb.Api(api_key=key, overrides={"base_url": BASE_URL}, timeout=60)
 
 
-def coverage_value(value):
-    if isinstance(value, bool):
-        return None
-    try:
-        number = float(value)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    if not math.isfinite(number) or not number.is_integer() or not 0 <= number <= 10000:
-        return None
-    return int(number)
-
-
-def integer(value):
-    if isinstance(value, bool):
-        raise ValueError("Expected an integer")
-    number = float(value)
-    if not math.isfinite(number) or not number.is_integer():
-        raise ValueError("Expected an integer")
-    return int(number)
-
-
-def load_specs(workbook=WORKBOOK, sheet_name=None):
-    ns = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
-    rel_ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-    with ZipFile(workbook) as archive:
-        sheets = ET.fromstring(archive.read("xl/workbook.xml")).findall("s:sheets/s:sheet", ns)
-        sheet = sheets[0] if sheet_name is None else next((s for s in sheets if s.get("name") == sheet_name), None)
-        if sheet is None:
-            raise ValueError(f"Worksheet not found: {sheet_name}")
-        relationships = ET.fromstring(archive.read("xl/_rels/workbook.xml.rels"))
-        targets = {r.get("Id"): r.get("Target") for r in relationships}
-        target = targets[sheet.get(f"{{{rel_ns}}}id")]
-        filename = target.lstrip("/") if target.startswith("/") else posixpath.normpath(posixpath.join("xl", target))
-        strings = []
-        if "xl/sharedStrings.xml" in archive.namelist():
-            for item in ET.fromstring(archive.read("xl/sharedStrings.xml")):
-                strings.append("".join(t.text or "" for t in item.findall(".//s:t", ns)))
-        cells = {}
-        for row in ET.fromstring(archive.read(filename)).findall("s:sheetData/s:row", ns):
-            for cell in row.findall("s:c", ns):
-                address = cell.get("r")
-                letters = "".join(c for c in address if c.isalpha())
-                column = 0
-                for letter in letters:
-                    column = column * 26 + ord(letter.upper()) - ord("A") + 1
-                row_number = int("".join(c for c in address if c.isdigit()))
-                value_node = cell.find("s:v", ns)
-                raw = value_node.text if value_node is not None else None
-                kind = cell.get("t")
-                if kind == "s" and raw is not None:
-                    value = strings[int(raw)]
-                elif kind == "inlineStr":
-                    value = "".join(t.text or "" for t in cell.findall(".//s:t", ns))
-                elif kind == "b":
-                    value = raw == "1"
-                elif raw is not None and kind not in ("str", "e"):
-                    value = float(raw)
-                else:
-                    value = raw
-                cells[row_number, column] = value
-    headers = sorted(position for position, value in cells.items() if value == "run_id")
-    specs = []
-    max_row = max(row for row, _ in cells)
-    for row, column in headers:
-        if [cells.get((row, column + j)) for j in range(4)] != ["run_id", "model", "mode", "seed"]:
-            raise ValueError("Expected adjacent run_id/model/mode/seed columns")
-        for index in range(row + 1, max_row + 1):
-            run_id, model, mode, seed = [cells.get((index, column + j)) for j in range(4)]
-            if isinstance(run_id, str) and run_id.startswith("maze_"):
-                specs.append({"run_id": run_id, "model": model, "mode": mode, "seed": integer(seed)})
-    if len(specs) != 180 or len({r["run_id"] for r in specs}) != 180:
-        raise ValueError("Expected exactly 180 distinct runs in the baseline worksheet")
-    if Counter(r["model"] for r in specs) != Counter({model: 30 for model in MODELS}):
-        raise ValueError("Expected the six baseline models with 30 runs each")
+def select_zero_reward(manifest, documents):
+    groups = {}
     for model in MODELS:
-        if {r["seed"] for r in specs if r["model"] == model} != SEEDS:
-            raise ValueError(f"{model}: expected each seed 42–71 exactly once")
-    if any(r["mode"] != "steady" for r in specs):
-        raise ValueError("The baseline worksheet must contain only steady runs")
-    specs.sort(key=lambda r: (MODELS.index(r["model"]), r["seed"]))
-    print(f"{sheet.get('name')}: 180 runs, six models, 30 seeds/model, {STEP:,} steps/run", flush=True)
-    return specs
+        for mode in MODES:
+            specs = sorted((r for r in manifest["runs"] if r["model"] == model and r["mode"] == mode),
+                           key=lambda r: r["seed"])
+            if len(specs) != 6 or {r["seed"] for r in specs} != curves.SEEDS:
+                raise ValueError(f"{model}/{mode}: expected all six seeds")
+            selected = []
+            for spec in specs:
+                document = documents[spec["run_id"]]
+                final = next((r for r in document["history"] if r["step"] == STEP), None)
+                if final is None or not curves.finite(final.get("reward")) or final["reward"] < 0:
+                    raise ValueError(f"{spec['run_id']}: final reward is missing or invalid")
+                if final["reward"] == 0:
+                    selected.append(spec)
+            groups[model, mode] = {"specs": specs, "selected": selected, "counts": None, "sources": []}
+            print(f"{model}/{mode}: zero reward {len(selected)}/6; selected seeds {[r['seed'] for r in selected]}", flush=True)
+    return groups
 
 
-def normalize_history(rows, name):
-    points = {}
-    for row in rows:
-        try:
-            step = integer(row.get("step"))
-        except (TypeError, ValueError, OverflowError):
+def file_hash(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def load_counts(manifest, spec, document, api=None, offline=False, refresh=False):
+    run_id = document["wandb_id"]
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", run_id):
+        raise ValueError(f"{spec['run_id']}: invalid W&B ID")
+    directory = ARTIFACTS_DIR / run_id
+    metadata_path = directory / "run.json"
+    trajectory_path = directory / "visited_cells.npy"
+    snapshot_path = directory / f"visits_{STEP:06d}.npz"
+    identity_path = directory / "artifact_source.json"
+    complete = metadata_path.is_file() and (trajectory_path.is_file() or snapshot_path.is_file())
+    if refresh or not complete:
+        if offline:
+            raise FileNotFoundError(f"{spec['run_id']}: cached run.json and visit data are required for --offline")
+        api = api or get_api()
+        remote = api.run(f"{PROJECT}/{run_id}")
+        if remote.name != spec["run_id"] or not curves.matches_spec(remote, manifest, spec):
+            raise ValueError(f"{spec['run_id']}: remote run no longer matches the current v3 manifest")
+        collection = f"{PROJECT}/{run_id}-results"
+        artifacts = [artifact for artifact in remote.logged_artifacts()
+                     if artifact.type == "maze-results" and not artifact.is_link
+                     and artifact.source_qualified_name.rsplit(":", 1)[0] == collection]
+        if not artifacts:
+            raise ValueError(f"{spec['run_id']}: no run-owned maze-results artifact")
+        artifact = max(artifacts, key=lambda a: int(a.source_version.removeprefix("v")))
+        entries = artifact.manifest.entries
+        filename = "visited_cells.npy" if "visited_cells.npy" in entries else snapshot_path.name
+        if "run.json" not in entries or filename not in entries:
+            raise ValueError(f"{spec['run_id']}: artifact has no run metadata or exact 150k visit data")
+        directory.mkdir(parents=True, exist_ok=True)
+        artifact.get_entry("run.json").download(root=str(directory))
+        artifact.get_entry(filename).download(root=str(directory))
+        source = {"wandb_id": run_id, "artifact_id": artifact.id,
+                  "artifact_name": artifact.source_qualified_name, "visits_file": filename}
+        identity_path.write_text(json.dumps(source, indent=2) + "\n", encoding="utf-8")
+    source = json.loads(identity_path.read_text(encoding="utf-8")) if identity_path.exists() else {}
+    if source and source.get("wandb_id") != run_id:
+        raise ValueError(f"{spec['run_id']}: cached artifact identity does not match its W&B run")
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    candidate = SimpleNamespace(state="finished", group=document["group"], config=metadata.get("config", {}))
+    if metadata.get("wandb_run_id") != run_id or not curves.matches_spec(candidate, manifest, spec):
+        raise ValueError(f"{spec['run_id']}: artifact is not from the current two-target v3 run")
+    filename = source.get("visits_file") or (trajectory_path.name if trajectory_path.exists() else snapshot_path.name)
+    if filename not in (trajectory_path.name, snapshot_path.name):
+        raise ValueError("Unexpected cached visit filename")
+    visits_path = directory / filename
+    if filename == trajectory_path.name:
+        if metadata.get("visit_history", {}).get("grid_shape") != [100, 100]:
+            raise ValueError(f"{spec['run_id']}: expected a 100x100 visit grid")
+        cells = np.load(visits_path, mmap_mode="r", allow_pickle=False)
+        if (cells.ndim != 1 or cells.dtype != np.dtype("<u2") or len(cells) < STEP
+                or np.any(cells[:STEP] >= 10000)):
+            raise ValueError(f"{spec['run_id']}: invalid or incomplete uint16 trajectory")
+        counts = np.bincount(cells[:STEP], minlength=10000).reshape(100, 100)
+    else:
+        with np.load(visits_path, allow_pickle=False) as snapshot:
+            counts = snapshot["cumulative"].copy()
+    final = next(r for r in document["history"] if r["step"] == STEP)
+    if (counts.shape != (100, 100) or not np.isfinite(counts).all() or (counts < 0).any()
+            or not np.equal(counts, np.floor(counts)).all() or counts.sum() != STEP
+            or np.count_nonzero(counts) != final["coverage"] or final["reward"] != 0):
+        raise ValueError(f"{spec['run_id']}: visit histogram disagrees with its 150k history")
+    source.update(run_id=spec["run_id"], wandb_id=run_id, visits_file=filename,
+                  run_json_sha256=file_hash(metadata_path), visits_sha256=file_hash(visits_path))
+    return counts.astype(np.int64), source, api
+
+
+def pool_heatmaps(groups, manifest, documents, api, offline=False, refresh=False):
+    selected_count = sum(len(group["selected"]) for group in groups.values())
+    loaded = 0
+    for group in groups.values():
+        if not group["selected"]:
             continue
-        value = coverage_value(row.get("coverage"))
-        if 0 <= step <= STEP and value is not None:
-            points[step] = value
-    if STEP not in points:
-        raise ValueError(f"{name}: no logged {METRIC} value at step {STEP}")
-    history = [{"step": step, "coverage": value} for step, value in sorted(points.items())]
-    if any(a["coverage"] > b["coverage"] for a, b in zip(history, history[1:])):
-        raise ValueError(f"{name}: cumulative visited_cells decreases; check the run history")
-    return history
+        pooled = np.zeros((100, 100), dtype=np.int64)
+        for spec in group["selected"]:
+            counts, source, api = load_counts(manifest, spec, documents[spec["run_id"]], api, offline, refresh)
+            pooled += counts
+            group["sources"].append(source)
+            loaded += 1
+            print(f"[{loaded}/{selected_count}] {spec['run_id']}: pooled zero-reward seed {spec['seed']}", flush=True)
+        if pooled.sum() != STEP * len(group["selected"]):
+            raise ValueError("Pooled visit count is inconsistent with the selected seeds")
+        group["counts"] = pooled
 
 
-def cached_history(spec):
-    try:
-        document = json.loads((CACHE_DIR / f"{spec['run_id']}.json").read_text(encoding="utf-8"))
-        expected = {"version": 3, "base_url": BASE_URL, "project": PROJECT,
-                    "metric": METRIC, "required_steps": STEP, "state": "finished", **spec}
-        if any(document.get(key) != value for key, value in expected.items()) or not document.get("wandb_id"):
-            return None
-        document["history"] = normalize_history(document["history"], spec["run_id"])
-        return document
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-
-
-def matches_spec(run, spec):
-    config = run.config
-    variant = config.get("variant", {})
-    training = config.get("training", {})
-    drift = config.get("drift", {})
-    mode = config.get("mode", {})
-    env = config.get("env", {})
-    return (run.state == "finished" and config.get("seed") == spec["seed"]
-            and isinstance(variant, dict) and variant.get("name") == spec["model"]
-            and isinstance(training, dict) and training.get("total_steps") == STEP
-            and (isinstance(drift, dict) and drift.get("name") == "steady"
-                 or isinstance(mode, dict) and mode.get("name") == "steady")
-            and not (isinstance(env, dict) and "MazeCustom" in env.get("_target_", "")))
-
-
-def load_histories(specs, refresh=False, offline=False):
-    documents = {}
-    for spec in specs:
-        cached = None if refresh else cached_history(spec)
-        if cached is not None:
-            documents[spec["run_id"]] = cached
-    missing = {r["run_id"]: r for r in specs if r["run_id"] not in documents}
-    print(f"Cached: {len(documents)}/180; missing: {len(missing)}", flush=True)
-    if missing and not offline:
-        api = get_api()
-        runs = api.runs(PROJECT, filters={"displayName": {"$in": list(missing)}, "state": "finished"},
-                        order="-created_at", per_page=100)
-        for run in runs:
-            spec = missing.get(run.name)
-            if spec is None or not matches_spec(run, spec):
-                continue
-            rows = ({"step": r.get("env_step"), "coverage": r.get(METRIC)}
-                    for r in run.scan_history(keys=["env_step", METRIC], page_size=1000, use_cache=False))
-            try:
-                history = normalize_history(rows, run.name)
-            except ValueError as error:
-                print(f"Skipped {run.name} ({run.id}): {error}", flush=True)
-                continue
-            document = {"version": 3, "base_url": BASE_URL, "project": PROJECT,
-                        "metric": METRIC, "required_steps": STEP, "state": run.state,
-                        **spec, "wandb_id": run.id, "group": run.group, "history": history}
-            cache = CACHE_DIR / f"{run.name}.json"
-            cache.parent.mkdir(parents=True, exist_ok=True)
-            cache.write_text(json.dumps(document, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
-            documents[run.name] = document
-            del missing[run.name]
-            print(f"[{len(documents)}/180] {run.name}: {spec['model']}, seed {spec['seed']}, {len(history)} logged points", flush=True)
-            if not missing:
-                break
-    if missing:
-        raise RuntimeError("Missing complete histories: " + ", ".join(missing)
-                           + ". All 30 seeds per model are required; no partial mean is plotted.")
-    return documents
-
-
-def aggregate(specs, documents):
-    series = {r["run_id"]: {p["step"]: p["coverage"] for p in documents[r["run_id"]]["history"]} for r in specs}
-    common = set.intersection(*(set(values) for values in series.values()))
-    if len(common) < 2 or STEP not in common:
-        raise ValueError("Need at least two common logged steps, including 300000, across all 180 runs")
-    steps = np.array(sorted(common), dtype=np.int64)
-    union = set.union(*(set(values) for values in series.values()))
-    print(f"Shared logged steps: {len(steps)}; omitted non-shared steps: {len(union - common)}. No interpolation or smoothing.", flush=True)
-    stats = {}
-    for model in MODELS:
-        runs = [r for r in specs if r["model"] == model]
-        if len(runs) != 30 or len({r["seed"] for r in runs}) != 30:
-            raise ValueError(f"{model}: expected 30 distinct seeds")
-        values = np.array([[series[r["run_id"]][step] for step in steps] for r in runs], dtype=float)
-        variance = values.var(axis=0, ddof=1)
-        stats[model] = {"mean": values.mean(axis=0), "variance": variance, "std": np.sqrt(variance)}
-    return steps, stats
-
-
-def save_statistics(steps, stats, directory):
-    path = directory / "visited_cells_statistics.csv"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", newline="", encoding="utf-8") as stream:
-        writer = csv.writer(stream)
-        writer.writerow(["model", "step", "n_seeds", "mean", "variance", "std", "mean_minus_std", "mean_plus_std"])
-        for model in MODELS:
-            for i, step in enumerate(steps):
-                mean, variance, std = (stats[model][name][i] for name in ("mean", "variance", "std"))
-                writer.writerow([model, int(step), 30, mean, variance, std, mean - std, mean + std])
-    print(f"Saved: {path}", flush=True)
-
-
-def plot(steps, stats, output, no_show=False):
+def plot_heatmaps(directory, manifest, groups, vmax=10.0, no_show=False):
     import matplotlib
     if no_show:
         matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    from matplotlib.ticker import FuncFormatter
+    from matplotlib.cm import ScalarMappable
+    from matplotlib.colors import Normalize
 
-    fig, ax = plt.subplots(figsize=(11, 6.5), layout="constrained")
-    for model, color in zip(MODELS, COLORS):
-        mean, std = stats[model]["mean"], stats[model]["std"]
-        ax.plot(steps, mean, label=LABELS[model], color=color, linewidth=2)
-        ax.fill_between(steps, mean - std, mean + std, color=color, alpha=.16, linewidth=0)
-    ax.set(title="Four-room maze baseline: mean ± 1 SD across 30 seeds per model",
-           xlabel="Environment steps", ylabel="Unique visited cells", xlim=(0, STEP), ylim=(0, None))
-    ax.xaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value / 1000:g}k" if value else "0"))
-    ax.grid(axis="y", alpha=.25)
-    ax.legend(ncol=2, frameon=False)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(output, dpi=180)
-    print(f"Saved: {output}", flush=True)
+    fig, axes = plt.subplots(5, 3, figsize=(13.5, 20.5), layout="constrained")
+    for row, model in enumerate(MODELS):
+        for column, mode in enumerate(MODES):
+            ax = axes[row, column]
+            group = groups[model, mode]
+            n = len(group["selected"])
+            ax.set_title(f"{mode}\nZero reward: {n}/6 seeds", fontsize=10)
+            if n:
+                ax.imshow(group["counts"], origin="lower", extent=(0, 100, 0, 100), cmap="hot",
+                          vmin=0, vmax=vmax, interpolation="nearest")
+                if mode != "drift_random":
+                    targets = np.asarray(manifest["fixed_targets"], dtype=float) + .5
+                    ax.scatter(targets[:, 0], targets[:, 1], marker="x", s=22, c="#00d5ff", linewidths=1)
+            else:
+                ax.set_facecolor("#eeeeee")
+                ax.text(50, 50, "No zero-reward seeds", ha="center", va="center", fontsize=10)
+            ax.set(xlim=(0, 100), ylim=(0, 100), aspect="equal", xticks=[0, 50, 100], yticks=[0, 50, 100])
+            ax.tick_params(labelsize=8)
+            if column == 0:
+                ax.set_ylabel(LABELS[model], fontsize=10)
+    bar = fig.colorbar(ScalarMappable(norm=Normalize(0, vmax), cmap="hot"), ax=axes,
+                       shrink=.6, ticks=[0, vmax / 2, vmax], extend="max")
+    bar.ax.set_yticklabels(["0", f"{vmax / 2:g}", f">={vmax:g}"])
+    bar.set_label("Pooled visits per 1x1 cell (sum over selected seeds)")
+    fig.suptitle("Custom v3: zero-reward seeds at 150k steps\n"
+                 "Each heatmap sums every seed with final total reward = 0", fontsize=14)
+    fig.supxlabel("x — cyan crosses: shared fixed targets in steady/drift_fixed", fontsize=10)
+    fig.supylabel("y")
+    filename = f"{PROTOCOL}_zero_reward_seeds_heatmaps_150k_5x3.png"
+    fig.savefig(directory / filename, dpi=240)
     if not no_show:
         plt.show()
     plt.close(fig)
+    return filename
+
+
+def export_report(directory, manifest, documents, groups, figure, vmax, created_at):
+    run_rows, group_rows, arrays, selection = [], [], {}, {}
+    for model in MODELS:
+        for mode in MODES:
+            group = groups[model, mode]
+            selected = {r["run_id"] for r in group["selected"]}
+            n = len(selected)
+            counts = group["counts"]
+            key = f"{model}__{mode}"
+            selection[key] = {"selected_run_ids": sorted(selected), "selected_seeds": [r["seed"] for r in group["selected"]],
+                              "n_selected": n, "artifact_sources": group["sources"]}
+            if counts is not None:
+                arrays[key] = counts
+            group_rows.append({"model": model, "mode": mode, "zero_reward_seeds": n, "positive_reward_seeds": 6 - n,
+                               "included_seeds": ",".join(str(r["seed"]) for r in group["selected"]),
+                               "pooled_total_visits": int(counts.sum()) if n else None,
+                               "pooled_unique_cells": int(np.count_nonzero(counts)) if n else None})
+            for spec in group["specs"]:
+                document = documents[spec["run_id"]]
+                final = next(r for r in document["history"] if r["step"] == STEP)
+                run_rows.append({"run_id": spec["run_id"], "wandb_id": document["wandb_id"], "model": model,
+                                 "mode": mode, "seed": spec["seed"], "step": STEP, "total_reward": final["reward"],
+                                 "visited_cells": final["coverage"], "included": spec["run_id"] in selected})
+    for filename, rows in (("runs.csv", run_rows), ("groups.csv", group_rows)):
+        with (directory / filename).open("w", newline="", encoding="utf-8") as stream:
+            writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+    np.savez_compressed(directory / "pooled_heatmaps_150k.npz", **arrays)
+    metadata = {"protocol": PROTOCOL, "protocol_revision": manifest["protocol_revision"],
+                "created_at_utc": created_at, "project": PROJECT, "base_url": BASE_URL, "step": STEP,
+                "selection_rule": "Final train/total_reward at step 150000 == 0; all six seeds checked per model/mode",
+                "aggregation": "Cellwise sum of visit histograms; no averaging or best-seed selection",
+                "color_scale": {"type": "linear", "vmin": 0, "vmax": vmax, "shared_across_panels": True},
+                "figure": figure, "groups": selection,
+                "manifest_sha256": file_hash(ROOT / "experiments" / f"{PROTOCOL}.json"),
+                "script_sha256": file_hash(Path(__file__))}
+    (directory / "report.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+    text = ("# Custom v3: zero-reward seed heatmaps at 150k\n\n"
+            "Five model rows and three mode columns. Every one of the six seeds is checked using its exact final cumulative reward. "
+            "Only seeds with total_reward == 0 are pooled. A seed with reward > 0 is excluded even if it earned just one point.\n\n"
+            "Each panel sums 1x1-cell visit counts from actions 1–150,000 of every selected seed. "
+            "These are raw pooled counts, not averages; panels with more selected seeds contain proportionally more total visits. "
+            "All panels share the same color scale. Values at or above the colorbar maximum saturate. "
+            "An empty eligible group is labelled explicitly and is not presented as zero visitation.\n\n"
+            "Cyan crosses mark the common fixed target cells in steady/drift_fixed. "
+            "In drift_random the target locations differ between seeds. "
+            "The heatmap covers all door phases; pooled drift trajectories do not share one fixed door layout.\n\n"
+            f"![Pooled zero-reward seed heatmaps]({figure})\n\n"
+            "runs.csv records all 90 seeds, including their rewards and inclusion flags. "
+            "groups.csv records selected seed counts and pooled coverage. "
+            "pooled_heatmaps_150k.npz stores the exact summed matrices; absent keys indicate empty eligible groups. "
+            "report.json records W&B run IDs, artifact identities, file hashes and the pooling rule.\n")
+    (directory / "README.md").write_text(text, encoding="utf-8")
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Plot baseline exploration/visited_cells: six means with ±1 SD across 30 seeds each.")
-    parser.add_argument("--workbook", type=Path, default=WORKBOOK)
-    parser.add_argument("--sheet", help="Defaults to the first worksheet")
-    parser.add_argument("--output", type=Path, help="Optional explicit PNG path; otherwise saved inside the report folder")
-    parser.add_argument("--reports-dir", type=Path, default=REPORTS_ROOT)
-    parser.add_argument("--tag", default="", help="Optional label appended to the timestamped report folder")
+    parser = argparse.ArgumentParser(description="Custom v3: pool zero-reward seeds into fifteen heatmaps at 150k steps.")
     source = parser.add_mutually_exclusive_group()
-    source.add_argument("--refresh", action="store_true", help="Download histories again instead of reusing complete caches")
-    source.add_argument("--offline", action="store_true", help="Use existing complete caches only")
-    parser.add_argument("--no-show", action="store_true", help="Save the figure without opening a window")
+    source.add_argument("--refresh", action="store_true", help="Refresh both scalar histories and selected visit artifacts")
+    source.add_argument("--offline", action="store_true", help="Use complete cached histories and visit data only")
+    parser.add_argument("--reports-dir", type=Path, default=REPORTS_ROOT)
+    parser.add_argument("--tag", default="")
+    parser.add_argument("--vmax", type=float, default=10, help="Shared color scale maximum; default 10 pooled visits")
+    parser.add_argument("--no-show", action="store_true")
     args = parser.parse_args()
+    if not np.isfinite(args.vmax) or args.vmax <= 0:
+        parser.error("--vmax must be finite and positive")
     if args.tag and (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", args.tag) or len(args.tag) > 80):
         parser.error("--tag must be up to 80 letters, digits, underscores, dots or hyphens")
-    specs = load_specs(args.workbook, args.sheet)
-    documents = load_histories(specs, args.refresh, args.offline)
-    steps, stats = aggregate(specs, documents)
+    manifest = curves.load_manifest()
+    api = None if args.offline else get_api()
+    try:
+        documents, api = curves.load_histories(manifest, args.refresh, args.offline, api)
+        groups = select_zero_reward(manifest, documents)
+        pool_heatmaps(groups, manifest, documents, api, args.offline, args.refresh)
+    except (curves.MissingHistoriesError, FileNotFoundError, ValueError) as error:
+        parser.exit(1, str(error) + "\n")
     now = datetime.now(timezone.utc)
     stamp = now.strftime("%Y%m%dT%H%M%S_%fZ") + (f"_{args.tag}" if args.tag else "")
-    directory = args.reports_dir / "dac_four_rooms" / "exploration" / stamp
+    directory = args.reports_dir / PROTOCOL / "zero_reward_heatmaps" / stamp
     directory.mkdir(parents=True, exist_ok=False)
-    output = args.output or directory / "dac_four_rooms_visited_cells_mean_std_6models_30seeds.png"
-    save_statistics(steps, stats, directory)
-    plot(steps, stats, output, args.no_show)
-    metadata = {"created_at_utc": now.isoformat(), "protocol": "dac_four_rooms",
-                "project": PROJECT, "base_url": BASE_URL, "metric": METRIC,
-                "total_steps": STEP, "models": MODELS, "seeds": sorted(SEEDS),
-                "band": "mean ± 1 sample standard deviation across 30 seeds", "ddof": 1,
-                "shared_steps": steps.tolist(), "figure": str(output.resolve()),
-                "workbook_sha256": hashlib.sha256(args.workbook.read_bytes()).hexdigest(),
-                "script_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-                "runs": [{key: documents[r["run_id"]][key] for key in ("run_id", "wandb_id", "model", "mode", "seed")} for r in specs]}
-    (directory / "report.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+    figure = plot_heatmaps(directory, manifest, groups, args.vmax, args.no_show)
+    export_report(directory, manifest, documents, groups, figure, args.vmax, now.isoformat())
     print(f"Saved report: {directory}", flush=True)
 
 

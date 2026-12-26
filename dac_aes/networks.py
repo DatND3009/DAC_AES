@@ -11,8 +11,13 @@ def initialize(layer):
         nn.init.zeros_(layer.bias)
 
 
+class FloatInputSequential(nn.Sequential):
+    def forward(self, inputs):
+        return super().forward(inputs.to(self[0].weight.dtype))
+
+
 def mlp(inputs, outputs, width):
-    model = nn.Sequential(
+    model = FloatInputSequential(
         nn.Linear(inputs, width), nn.ReLU(),
         nn.Linear(width, width), nn.ReLU(),
         nn.Linear(width, outputs),
@@ -27,7 +32,8 @@ class ActionValue(nn.Module):
         self.model = mlp(observation_dim + action_dim, 1, width)
 
     def forward(self, state, action):
-        return self.model(torch.cat((state, action), dim=-1))
+        inputs = torch.cat((state, action), dim=-1).to(self.model[0].weight.dtype)
+        return self.model(inputs)
 
 
 class Actor(nn.Module):
@@ -37,7 +43,7 @@ class Actor(nn.Module):
         self.model = mlp(observation_dim, 2 * action_dim, width)
 
     def distribution(self, state):
-        mean, log_std = self.model(state).chunk(2, dim=-1)
+        mean, log_std = self.model(state.to(self.model[0].weight.dtype)).chunk(2, dim=-1)
         log_std = log_std.clamp(-20.0, 2.0)
         return torch.distributions.Normal(mean, log_std.exp())
 

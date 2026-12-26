@@ -1,0 +1,12 @@
+defaults:
+  - custom_v3
+  - override env: maze_custom_v3_refine
+  - override variant: dac
+  - _self_
+
+output_dir: results/maze_custom_v3_refine
+variant:
+  agent:
+    _target_: dac_aes.agents.DACRefine
+wandb_cfg:
+  group: maze_custom_v3_refine_steady

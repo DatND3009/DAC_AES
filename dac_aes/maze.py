@@ -11,6 +11,7 @@ class DacMaze(gym.Env):
     WALL_LEFT, WALL_RIGHT = 48.0, 53.0
     OPENINGS = ((15.0, 25.0), (75.0, 85.0))
     layout = "dac_four_rooms"
+    observation_dtype = np.float32
 
     def __init__(self, *, episode_length=1000, door_drift=False):
         super().__init__()
@@ -51,7 +52,7 @@ class DacMaze(gym.Env):
         coor = self._grid.reset()
         self._elapsed = 0
         self._last_room = 0
-        return np.array([coor.x, coor.y], dtype=np.float32), {"room": 0}
+        return np.array([coor.x, coor.y], dtype=self.observation_dtype), {"room": 0}
 
     @classmethod
     def room_at(cls, position):
@@ -60,14 +61,17 @@ class DacMaze(gym.Env):
             return None
         return int(x > cls.WALL_RIGHT) + 2 * int(y > cls.WALL_RIGHT)
 
+    def _advance(self, action):
+        coor, reward, terminated, _ = self._grid.step(BlockCoorDelta(action[0], action[1]))
+        return np.array([coor.x, coor.y], dtype=np.float64), reward, terminated
+
     def step(self, action):
         action = np.asarray(action, dtype=np.float64)
         if action.shape != (2,) or not np.isfinite(action).all() or (np.abs(action) > 1).any():
             raise ValueError("Expected two finite action components in [-1, 1]")
         previous = self._grid.agentCurrentLoc
         candidate = np.array([previous.x, previous.y]) + action
-        coor, reward, terminated, _ = self._grid.step(BlockCoorDelta(action[0], action[1]))
-        position = np.array([coor.x, coor.y], dtype=np.float64)
+        position, reward, terminated = self._advance(action)
         collision = not np.allclose(position, candidate, rtol=0, atol=1e-4)
         room = self.room_at(position)
         crossed = room is not None and room != self._last_room
@@ -77,7 +81,7 @@ class DacMaze(gym.Env):
         self._elapsed += 1
         info = {"door": "A", "room": room, "crossed_door": crossed, "collision": collision}
         truncated = self.episode_length is not None and self._elapsed >= self.episode_length
-        return position.astype(np.float32), float(reward), terminated, truncated, info
+        return position.astype(self.observation_dtype), float(reward), terminated, truncated, info
 
 
 class DacHalfMaze(gym.Env):

@@ -18,6 +18,9 @@ PROJECT = "datndteam/DAC_AES"
 ROOT = Path(__file__).resolve().parents[1]
 CACHE_ROOT = ROOT / "results" / "wandb_cache"
 REPORTS_ROOT = ROOT / "reports"
+PROTOCOL = "maze_custom_v3"
+PROTOCOL_REVISION = 2
+REPORT_TITLE = "Maze custom v3: 2 adjacent-room targets, reset on reward"
 STEP = 150_000
 INTERVAL = 1_000
 PHASE_LENGTH = 30_000
@@ -54,16 +57,19 @@ def finite(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
-def load_manifest(version):
-    path = ROOT / "experiments" / f"maze_custom_{version}.json"
+def load_manifest(version="v3"):
+    if version != "v3":
+        raise ValueError("This script only plots the current custom v3 setting")
+    path = ROOT / "experiments" / f"{PROTOCOL}.json"
     manifest = json.loads(path.read_text(encoding="utf-8"))
     specs = manifest["runs"]
-    if manifest.get("protocol") != f"maze_custom_{version}" or manifest.get("total_steps") != STEP:
+    if manifest.get("protocol") != PROTOCOL or manifest.get("total_steps") != STEP:
         raise ValueError(f"{path.name}: wrong protocol or training horizon")
     if tuple(manifest.get("drift_steps", [])) != DRIFT_STEPS:
         raise ValueError(f"{path.name}: expected drift at 30k/60k/90k/120k")
-    if version == "v3" and (manifest.get("protocol_revision") != 2 or manifest.get("target_count") != 2
-                             or manifest.get("episode_length") is not None or manifest.get("episode_end") != "target_hit"):
+    if (manifest.get("protocol_revision") != PROTOCOL_REVISION or manifest.get("target_count") != 2
+            or manifest.get("target_rooms") != [1, 2] or manifest.get("reset_position") != [0.5, 0.5]
+            or manifest.get("episode_length") is not None or manifest.get("episode_end") != "target_hit"):
         raise ValueError("Custom v3 must use revision 2: two adjacent-room targets and reward-ended episodes")
     if len(specs) != 90 or len({r["run_id"] for r in specs}) != 90:
         raise ValueError(f"{path.name}: expected 90 distinct runs")
@@ -74,7 +80,8 @@ def load_manifest(version):
             if {r["seed"] for r in specs if r["model"] == model and r["mode"] == mode} != SEEDS:
                 raise ValueError(f"{model}/{mode}: expected seeds 42–47 exactly once")
     for spec in specs:
-        if (spec.get("steps") != STEP or spec.get("door_drift") != (spec["mode"] != "steady")
+        if (spec.get("protocol_revision") != PROTOCOL_REVISION
+                or spec.get("steps") != STEP or spec.get("door_drift") != (spec["mode"] != "steady")
                 or spec.get("target_mode") != ("episode" if spec["mode"] == "drift_random" else "fixed")):
             raise ValueError(f"{spec['run_id']}: inconsistent experiment settings")
     return manifest
@@ -140,15 +147,14 @@ def matches_spec(run, manifest, spec):
     env, mode, variant, training = (config.get(key, {}) for key in ("env", "mode", "variant", "training"))
     if not all(isinstance(item, dict) for item in (env, mode, variant, training)):
         return False
-    version = manifest["protocol"].rsplit("_", 1)[-1][1:]
-    if version == "3" and (env.get("protocol_revision") != manifest["protocol_revision"]
-                            or env.get("episode_length") is not None
-                            or env.get("fixed_targets") != manifest["fixed_targets"]):
+    if (manifest["protocol"] != PROTOCOL or env.get("protocol_revision") != PROTOCOL_REVISION
+            or env.get("episode_length") is not None
+            or env.get("fixed_targets") != manifest["fixed_targets"]):
         return False
     return (run.state == "finished" and run.group == f"{manifest['protocol']}_{spec['mode']}"
             and config.get("seed") == spec["seed"] and variant.get("name") == spec["model"]
             and training.get("total_steps") == STEP and mode.get("name") == spec["mode"]
-            and env.get("_target_", "").endswith(f".MazeCustomV{version}")
+            and env.get("_target_", "").endswith(".MazeCustomV3")
             and tuple(env.get("drift_steps", [])) == DRIFT_STEPS
             and env.get("door_drift") == spec["door_drift"] and env.get("target_mode") == spec["target_mode"]
             and env.get("door_min_jump") == manifest["door_min_jump"])
@@ -314,7 +320,7 @@ def plot_grids(directory, manifest, grouped, no_show=False):
 
     protocol = manifest["protocol"]
     generated = []
-    for metric, ylabel in (("reward", "Cumulative reward"), ("coverage", "Cumulative unique visited cells")):
+    for metric, ylabel in (("reward", "Cumulative reward across episodes"), ("coverage", "Cumulative unique visited cells")):
         fig, axes = plt.subplots(5, 3, figsize=(17, 17), sharex=True,
                                  sharey="row" if metric == "reward" else True, layout="constrained")
         for row, model in enumerate(MODELS):
@@ -334,7 +340,7 @@ def plot_grids(directory, manifest, grouped, no_show=False):
                 ax.legend(fontsize=8, frameon=False, loc="upper left")
         for ax in axes.flat:
             ax.set_ylim(bottom=0)
-        fig.suptitle(f"{protocol}: {ylabel}\nMean ± 1 SD across six seeds per panel", fontsize=14)
+        fig.suptitle(f"{REPORT_TITLE}\n{ylabel}, mean ± 1 SD across six seeds per panel", fontsize=14)
         fig.supxlabel("Environment steps")
         fig.supylabel(ylabel)
         filename = f"{protocol}_{metric}_mean_std_5x3.png"
@@ -363,7 +369,7 @@ def plot_grids(directory, manifest, grouped, no_show=False):
                 ax.legend(fontsize=7, frameon=False, loc="upper left")
         for ax in axes.flat:
             ax.set_ylim(bottom=0)
-        fig.suptitle(f"{protocol}: phase comparison\n{ylabel}, mean ± 1 SD across six seeds", fontsize=14)
+        fig.suptitle(f"{REPORT_TITLE}: phase comparison\n{ylabel}, mean ± 1 SD across six seeds", fontsize=14)
         fig.supxlabel("Environment steps since phase start")
         fig.supylabel(ylabel)
         filename = f"{protocol}_{metric}_phase_comparison_mean_std_5x2.png"
@@ -378,9 +384,12 @@ def plot_grids(directory, manifest, grouped, no_show=False):
 def export_provenance(directory, manifest, documents, files, created_at):
     source = ROOT / "experiments" / f"{manifest['protocol']}.json"
     metadata = {"created_at_utc": created_at, "protocol": manifest["protocol"],
-                "protocol_revision": manifest.get("protocol_revision", 1),
+                "protocol_revision": PROTOCOL_REVISION,
                 "target_count": manifest["target_count"], "episode_length": manifest.get("episode_length"),
-                "episode_end": manifest.get("episode_end", "time_limit"),
+                "target_rooms": manifest["target_rooms"], "fixed_targets": manifest["fixed_targets"],
+                "reset_position": manifest["reset_position"], "episode_end": manifest["episode_end"],
+                "target_resampling": manifest["target_resampling"],
+                "reward_scope": "Cumulative across all rewarded episode resets in one 150k-step run",
                 "project": PROJECT, "base_url": BASE_URL, "metric_fields": FIELDS,
                 "total_steps": STEP, "logging_interval": INTERVAL, "drift_steps": DRIFT_STEPS,
                 "n_runs": 90, "seeds": sorted(SEEDS), "models": MODELS, "modes": MODES,
@@ -391,12 +400,15 @@ def export_provenance(directory, manifest, documents, files, created_at):
                 "files": files, "runs": [{key: d[key] for key in ("run_id", "wandb_id", "model", "mode", "seed", "group")}
                                          for d in sorted(documents.values(), key=lambda d: d["run_id"])]}
     (directory / "report.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
-    lines = [f"# {manifest['protocol']} reward and exploration", "", f"Generated {created_at} (UTC).", "",
+    lines = [f"# {REPORT_TITLE}", "", f"Generated {created_at} (UTC).", "",
+             "Current custom v3 (revision 2): two targets in the right and upper rooms; no targets in the start or diagonal rooms.",
+             "A +1 target hit ends the episode and resets the agent to (0.5, 0.5). There is no episode step limit; the run lasts 150,000 steps.",
+             "drift_random resamples both targets after each rewarded reset. steady and drift_fixed keep both targets fixed.", "",
              "90 complete runs. Five model rows, three mode columns, six seeds (42–47) per panel.",
              "Curves use logged values without interpolation or smoothing. Bands are mean ± 1 sample SD (ddof=1).",
              "All six seeds, including zero-reward seeds, contribute to every mean. Negative parts of SD bands are clipped by the zero lower axis.", "",
              "## Full-run curves", "",
-             "Reward is train/total_reward, accumulated from the start of the run. Reward legends count seeds with final reward > 0.",
+             "Reward is train/total_reward, accumulated from the start of the run across all episode resets. Reward legends count seeds with final reward > 0.",
              "Visited cells is exploration/visited_cells, accumulated from the start of the run. Dashed lines mark door changes.",
              "Reward panels share the y scale within each model row; visited-cell panels share one y scale.", "",
              "## Phase comparisons", "",
@@ -404,6 +416,7 @@ def export_provenance(directory, manifest, documents, files, created_at):
              "The five phase curves share elapsed steps since their own phase start. Each curve still averages the same six seeds.",
              "Phase cells counts all distinct cells visited within that phase, including cells explored in earlier phases. Its value at elapsed step zero is zero by definition.",
              "Reward per 1k is the difference of cumulative rewards at exact consecutive 1,000-step boundaries, so it can decrease after drift.",
+             "The 1,000-step window is only for plotting reward rates; it does not limit episode length.",
              "Compare later-phase coverage growth and reward rates with P1 and the earlier phases to assess adaptation. The script does not automatically label a run as recovered.",
              "A boundary value at step 30k belongs to P1; the next logged point belongs to P2. No endpoint from the preceding phase is mixed into the next phase coverage.", "",
              "## Figures", ""]
@@ -418,8 +431,8 @@ def export_provenance(directory, manifest, documents, files, created_at):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Reward, coverage and phase comparisons for custom v2/v3, mean ± SD across six seeds.")
-    parser.add_argument("--version", nargs="+", choices=("v2", "v3"), default=["v2", "v3"])
+    parser = argparse.ArgumentParser(description="Plot the new custom v3: two adjacent-room targets, reward-ended episodes, mean ± SD across six seeds.")
+    parser.add_argument("--version", choices=("v3",), default="v3", help="Only the current custom v3 revision is supported")
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--refresh", action="store_true")
     source.add_argument("--offline", action="store_true")
@@ -429,29 +442,20 @@ def main():
     args = parser.parse_args()
     if args.tag and (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", args.tag) or len(args.tag) > 80):
         parser.error("--tag must be up to 80 letters, digits, underscores, dots or hyphens")
-    manifests = [load_manifest(version) for version in dict.fromkeys(args.version)]
-    api, incomplete, saved = None, [], []
+    manifest = load_manifest(args.version)
+    try:
+        documents, _ = load_histories(manifest, args.refresh, args.offline)
+    except MissingHistoriesError as error:
+        parser.exit(1, str(error) + "\n")
+    grouped = aggregate(manifest, documents)
     now = datetime.now(timezone.utc)
     stamp = now.strftime("%Y%m%dT%H%M%S_%fZ") + (f"_{args.tag}" if args.tag else "")
-    for manifest in manifests:
-        try:
-            documents, api = load_histories(manifest, args.refresh, args.offline, api)
-        except MissingHistoriesError as error:
-            api = error.api
-            incomplete.append(manifest["protocol"])
-            print(str(error), flush=True)
-            continue
-        grouped = aggregate(manifest, documents)
-        directory = args.reports_dir / manifest["protocol"] / "reward_coverage" / stamp
-        directory.mkdir(parents=True, exist_ok=False)
-        export_tables(directory, manifest, documents, grouped)
-        files = plot_grids(directory, manifest, grouped, args.no_show)
-        export_provenance(directory, manifest, documents, files, now.isoformat())
-        saved.append(manifest["protocol"])
-        print(f"Saved report: {directory}", flush=True)
-    if incomplete:
-        completed = ", ".join(saved) if saved else "none"
-        parser.exit(1, f"Saved reports: {completed}. Incomplete versions: {', '.join(incomplete)}. See missing-run details above.\n")
+    directory = args.reports_dir / PROTOCOL / "reward_coverage" / stamp
+    directory.mkdir(parents=True, exist_ok=False)
+    export_tables(directory, manifest, documents, grouped)
+    files = plot_grids(directory, manifest, grouped, args.no_show)
+    export_provenance(directory, manifest, documents, files, now.isoformat())
+    print(f"Saved report: {directory}", flush=True)
 
 
 if __name__ == "__main__":

@@ -88,22 +88,22 @@ snapshots support all five phases and persist across rewarded resets.
 
 ## Analysis figures
 
-Run `python draft/draft1.py --no-show` to prepare both versions, or add
-`--version v2` / `--version v3` to select one. Each version requires its 90
-completed runs and all six seeds in every model/mode group. API keys already
+Run `python draft/draft1.py --no-show` to prepare the current custom v3
+report only. The script requires its 90 completed runs and all six seeds
+in every model/mode group. API keys already
 configured in the draft scripts remain in use. `--offline` uses cached
 histories; `--refresh` downloads them again.
 
-Versions are processed independently: a complete v2 report is saved even if
-v3 is incomplete, and vice versa. Missing runs are listed with their W&B
-state or validation reason. No partial-seed mean is substituted. Rerunning
-reuses histories already downloaded.
+Missing runs are listed with their W&B state or validation reason.
+No partial-seed mean is substituted. Rerunning reuses histories already
+downloaded. The older `--version v3` command remains accepted; v2 is no
+longer processed by this script.
 
 For v3 the analysis validates revision 2, two targets and absence of an
 episode timeout, preventing the previous four-target setting from being
 mixed into new statistics even though the run names are reused.
 
-Each version exports four PNG figures:
+The v3 report exports four PNG figures:
 
 - Reward, 5 model rows × 3 mode columns, with the number of positive-reward
   seeds out of six in each legend.
@@ -113,23 +113,49 @@ Each version exports four PNG figures:
 - Reward per 1,000 steps, in the same 5×2 phase comparison layout.
 
 Every curve is a mean with ±1 sample SD across six seeds, including seeds
-with zero reward. Main reward curves use cumulative `train/total_reward`;
+with zero reward. Main reward curves use `train/total_reward`, cumulative
+across all rewarded episode resets within each 150k-step run;
 phase reward rates use exact 1,000-step differences, which can decrease
 after a change. Phase coverage includes revisits to cells explored before
 the phase. The script compares observed curves without assigning an
 automatic recovery label.
 
 Reports are saved under
-`reports/maze_custom_v2/reward_coverage/<UTC timestamp>/` and the corresponding
-v3 directory. Add `--tag <label>` to distinguish a report revision. Each
+`reports/maze_custom_v3/reward_coverage/<UTC timestamp>/`.
+Add `--tag <label>` to distinguish a report revision. Each
 folder contains the figures, per-run and per-phase CSVs, mean/SD/variance
 CSVs, a reading guide and `report.json` with the exact W&B IDs and source
 hashes. Reruns create a new timestamped folder. Cache data is kept separately
-in `results/wandb_cache/maze_custom_v2/` or `maze_custom_v3/`.
+in `results/wandb_cache/maze_custom_v3/`. Existing v2 reports and caches
+remain separate and unchanged.
 
-The baseline script `draft/draft.py` uses the same report convention under
-`reports/dac_four_rooms/exploration/<UTC timestamp>/`. Baseline cache files
-use `results/wandb_cache/dac_four_rooms/`.
+## Zero-reward heatmaps
+
+`draft/draft.py` now generates one 5-model × 3-mode heatmap grid for the
+current v3 at 150k steps. It checks all 90 finished runs and includes only
+seeds whose final cumulative reward is exactly zero. A seed with even one
+reward is excluded. The visit counts of all eligible seeds in each group
+are summed cell by cell; no best seed is selected and the counts are not
+averaged. Each panel states the number of included seeds out of six.
+
+The script reads the compact visit trajectories from the run-owned W&B
+artifacts, with an exact-150k histogram snapshot as a fallback. It checks
+the current v3 revision, source run ID, total visits and final coverage.
+Groups with no zero-reward seeds are explicitly labelled.
+
+Run `python draft/draft.py --no-show` when ready. Figures, selected-run
+lists and summed matrices are saved under
+`reports/maze_custom_v3/zero_reward_heatmaps/<UTC timestamp>/`. Artifact
+data is cached under `results/wandb_cache/maze_custom_v3/artifacts/<run ID>/`.
+`--offline` needs both scalar and visit-data caches. `--refresh` refreshes
+histories and selected artifacts. `--vmax` controls the common color scale
+(default 10 pooled visits, with higher values saturated).
+
+Because groups may include five or six seeds, compare their recorded seed
+counts alongside raw pooled intensities. Cyan crosses mark common fixed
+target cells in steady/drift_fixed; random target locations differ across
+seeds. Existing baseline reports and caches remain unchanged, although
+`draft.py` has been repurposed for these v3 heatmaps.
 
 Existing baseline figures and custom-v1 trade-off results have been moved
 out of `results/draft`. Their locations are listed in `reports/README.md`;
