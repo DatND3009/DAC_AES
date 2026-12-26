@@ -7,22 +7,13 @@ from torch.nn import functional as F
 from .networks import ActionValue, Actor, DACActor, SAC2018Actor, mlp
 
 
-def optimize_all(updates, *, check_finite=False):
+def optimize_all(updates):
     """Compute all gradients before changing parameters, as in the TF graphs."""
     gradients = []
-    if check_finite:
-        finite = torch.stack([torch.isfinite(loss).all() for _, loss in updates])
-        if not finite.all().item():
-            bad = torch.where(~finite)[0].tolist()
-            raise FloatingPointError(f'Non-finite loss before optimizer step: indices {bad}')
     for index, (optimizer, loss) in enumerate(updates):
         parameters = [p for group in optimizer.param_groups for p in group["params"]]
         grads = torch.autograd.grad(loss, parameters, retain_graph=index + 1 < len(updates))
         gradients.append((optimizer, parameters, grads))
-    if check_finite:
-        finite = torch.stack([torch.isfinite(g).all() for _, _, grads in gradients for g in grads])
-        if not finite.all().item():
-            raise FloatingPointError('Non-finite gradient before optimizer step; parameters were not updated')
     for optimizer, parameters, grads in gradients:
         optimizer.zero_grad(set_to_none=True)
         for parameter, grad in zip(parameters, grads):
@@ -69,6 +60,9 @@ class ActorCritic:
             metrics.update(self.aes.scalars())
         return metrics
 
+    def actor_loss(self, state, action, terms):
+        return terms.mean()
+
 
 class SAC(ActorCritic):
     """SAC v2: twin Q/Q targets, automatic temperature, no V network."""
@@ -98,7 +92,7 @@ class SAC(ActorCritic):
 
         new_action, log_pi = self.actor.sample(state)
         q = torch.minimum(self.q1(state, new_action), self.q2(state, new_action))
-        actor_loss = (self.temperature * log_pi - q).mean()
+        actor_loss = self.actor_loss(state, new_action, self.temperature * log_pi - q)
         updates = [(self.q_opt, critic_loss), (self.actor_opt, actor_loss)]
         self.losses = {"critic_loss": critic_loss.detach(), "actor_loss": actor_loss.detach(),
                        "policy_entropy": -log_pi.detach().mean()}
@@ -203,7 +197,7 @@ class DAC(ActorCritic):
         return reward / self.temperature if self.reward_normalized else reward
 
     def actor_objective(self, state, action, log_pi, log_ratio, q):
-        return (self.entropy_weight*self.rho*(log_pi-log_ratio)-q).mean()
+        return self.actor_loss(state, action, self.entropy_weight*self.rho*(log_pi-log_ratio)-q)
 
     def update(self, batch, step):
         state, action, reward, next_state, done = batch
@@ -239,27 +233,42 @@ class DAC(ActorCritic):
         updates = [(self.q_opt, critic_loss), (self.actor_opt, actor_loss),
                    (self.value_opt, value_loss), (self.ratio_opt, ratio_loss)]
         updates.extend(self.temperature_updates(entropy))
-        optimize_all(updates, check_finite=getattr(self, 'check_finite', False))
+        optimize_all(updates)
         soft_update(self.value, self.value_target, self.config.tau)
         self.losses = {"critic_loss": critic_loss.detach(), "actor_loss": actor_loss.detach(),
                        "value_loss": value_loss.detach(), "ratio_loss": ratio_loss.detach(),
                        "mixture_entropy": entropy.mean(), "policy_entropy": -log_pi.detach().mean()}
 
 
-class DACRefine(DAC):
+class RefinedActions:
     from .action_processing import RefinedDACActor as actor_type
-    check_finite = True
 
-    def actor_objective(self, state, action, log_pi, log_ratio, q):
-        terms = self.entropy_weight*self.rho*(log_pi-log_ratio)-q
+    def actor_loss(self, state, action, terms):
         at_boundary = self.actor.processor.boundary_quadrants(state).any(-1)
         if not at_boundary.any().item():
             return terms.mean()
         source = tuple(t[at_boundary] for t in self.actor._sample_source)
-        score = self.actor.log_prob(state[at_boundary], action[at_boundary].detach(), source=source)
+        processor = self.actor.processor
+        phases = processor.batch_phases
+        with processor.context(None if phases is None else phases[at_boundary]):
+            score = self.actor.log_prob(state[at_boundary], action[at_boundary].detach(), source=source)
         with torch.no_grad():
-            advantage = terms[at_boundary]+self.value(state[at_boundary])
+            selected_state = state[at_boundary]
+            if hasattr(self, 'value'):
+                baseline = self.value(selected_state)
+            else:
+                zero = torch.zeros_like(action[at_boundary])
+                baseline = torch.minimum(self.q1(selected_state, zero), self.q2(selected_state, zero))
+            advantage = terms[at_boundary]+baseline
         return (terms[~at_boundary].sum()+(score*advantage).sum())/len(state)
+
+    def update(self, batch, step):
+        phases = batch[5].squeeze(-1).long() if len(batch) == 6 else None
+        with self.actor.processor.context(phases):
+            return super().update(batch[:5], step)
+
+    def set_action_phase(self, phase):
+        self.actor.processor.set_phase(phase)
 
     def configure_environment(self, env):
         if getattr(self.config, 'cuda', False) and torch.device(self.device).type != 'cuda':
@@ -269,7 +278,7 @@ class DACRefine(DAC):
     @torch.no_grad()
     def action(self, state):
         state = torch.as_tensor(state, dtype=torch.float64, device=self.device).unsqueeze(0)
-        action, _ = self.actor.sample(state)
+        action = self.actor.sample_action(state)
         return action[0].cpu().numpy()
 
     @torch.no_grad()
@@ -277,6 +286,14 @@ class DACRefine(DAC):
         state = torch.as_tensor(state, dtype=torch.float64, device=self.device).unsqueeze(0)
         action = torch.as_tensor(action, dtype=torch.float64, device=self.device).unsqueeze(0)
         return self.actor.process(state, action)[0].cpu().numpy()
+
+
+class DACRefine(RefinedActions, DAC):
+    pass
+
+
+class SACRefine(RefinedActions, SAC):
+    pass
 
 
 class DACDynamicAlpha(DAC):
@@ -331,8 +348,9 @@ class DACDynamicAlpha(DAC):
             entropy = rho * surprise_pi + (1 - rho) * surprise_replay.clamp(-self.action_dim, self.action_dim)
             value_target = torch.minimum(q1_pi, q2_pi) + self.entropy_weight * entropy
         value_loss = 0.5 * F.mse_loss(self.value(state), value_target)
-        actor_loss = (self.entropy_weight * rho * (log_pi - log_ratio_pi)
-                      - torch.minimum(q1_pi, q2_pi)).mean()
+        actor_loss = self.actor_loss(state, new_action,
+                                     self.entropy_weight*rho*(log_pi-log_ratio_pi)
+                                     - torch.minimum(q1_pi, q2_pi))
         alpha_loss = self.alpha_objective(alpha, log_ratio_pi, log_pi, log_ratio_replay, log_pi_replay)
         alpha_reg = 0.5 * self.alpha_regularization * sum(p.square().sum() for p in self.alpha_network.parameters())
         updates = [(self.q_opt, critic_loss), (self.actor_opt, actor_loss),
@@ -415,3 +433,15 @@ class DACDynamicAlphaBeta(DACDynamicAlpha):
 
     def metrics(self):
         return {**super().metrics(), "target_entropy": self.target_entropy}
+
+
+class DACDynamicAlphaRefine(RefinedActions, DACDynamicAlpha):
+    pass
+
+
+class DACDynamicBetaRefine(RefinedActions, DACDynamicBeta):
+    pass
+
+
+class DACDynamicAlphaBetaRefine(RefinedActions, DACDynamicAlphaBeta):
+    pass

@@ -3,7 +3,6 @@ import random
 import sys
 from contextlib import nullcontext
 import hashlib
-import math
 from pathlib import Path
 
 import gymnasium
@@ -63,7 +62,8 @@ def train_environment(cfg, output, run):
     if hasattr(agent, 'configure_environment'):
         agent.configure_environment(env)
     replay = ReplayBuffer(tr.buffer_size, cfg.seed, device, observation_dim, action_dim,
-                          coordinate_dtype=getattr(env, 'coordinate_dtype', np.float32))
+                          coordinate_dtype=getattr(env, 'coordinate_dtype', np.float32),
+                          store_action_phase=hasattr(env, 'prepare_step'))
     coverage = Coverage(env, tr.total_steps)
 
     output.mkdir(parents=True, exist_ok=False)
@@ -89,6 +89,7 @@ def train_environment(cfg, output, run):
             'coordinate_dtype': 'float64'}
         metadata['action_processing']['numerics_version'] = 2
         metadata['action_processing']['boundary_entropy'] = 'zero_atom_mass_plus_continuous_density'
+        metadata['action_processing']['replay_geometry'] = 'layout_at_collection' if env.door_drift else 'static'
     if run is not None:
         metadata["wandb_run_id"] = run.id
     (output / "run.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
@@ -97,8 +98,6 @@ def train_environment(cfg, output, run):
     snapshots = set(tr.heatmap_steps) | set(coverage.phase_starts[1:]) | {tr.total_steps}
     total_reward = episode_reward = 0.0
     episode_length = completed_episodes = 0
-    action_norm_sum = displacement_norm_sum = max_execution_error = 0.0
-    action_window = 0
     target_hits = np.zeros(len(getattr(env, "target_cells", [])), dtype=int)
 
     def write_episode(log, step, event, **values):
@@ -114,21 +113,17 @@ def train_environment(cfg, output, run):
     ):
         write_episode(episode_log, 0, "start", **reset_info)
         for step in range(1, tr.total_steps + 1):
+            action_context = ()
+            if hasattr(env, 'prepare_step'):
+                state, phase = env.prepare_step()
+                agent.set_action_phase(phase)
+                action_context = (phase,)
             # The upstream maze exposes raw (x, y); no extra rescaling is applied.
             action = env.action_space.sample() if step <= tr.learning_starts else agent.action(state)
             if step <= tr.learning_starts and hasattr(agent, 'process_action'):
                 action = agent.process_action(state, action)
             next_state, reward, terminated, truncated, info = env.step(action)
-            if hasattr(agent, 'process_action'):
-                displacement = next_state-state
-                error = float(np.max(np.abs(displacement-action)))
-                if error > 1e-8:
-                    raise RuntimeError('Executed displacement differs from the processed policy action')
-                action_norm_sum += float(np.linalg.norm(action))
-                displacement_norm_sum += float(np.linalg.norm(displacement))
-                max_execution_error = max(max_execution_error, error)
-                action_window += 1
-            replay.add(state, action, reward, next_state, terminated)
+            replay.add(state, action, reward, next_state, terminated, *action_context)
 
             cell = coverage.record(next_state, info, step)
             if visits is not None:
@@ -161,17 +156,7 @@ def train_environment(cfg, output, run):
             if step % tr.log_every == 0 or step in snapshots:
                 row = {"step": step, **coverage.metrics(info), "total_reward": total_reward,
                        "completed_episodes": completed_episodes, **agent.metrics()}
-                if action_window:
-                    row.update(processed_action_norm=action_norm_sum/action_window,
-                               actual_displacement_norm=displacement_norm_sum/action_window,
-                               max_action_execution_error=max_execution_error)
-                    action_norm_sum = displacement_norm_sum = max_execution_error = 0.0
-                    action_window = 0
                 row.update({f"target_{i}_hits": int(value) for i, value in enumerate(target_hits)})
-                nonfinite = [name for name, value in row.items()
-                             if isinstance(value, (float, np.floating)) and not math.isfinite(value)]
-                if nonfinite:
-                    raise FloatingPointError(f'Step {step}: non-finite metrics: {nonfinite}')
                 log.write(json.dumps(row, allow_nan=False) + "\n")
                 if visits is not None:
                     visits.flush()

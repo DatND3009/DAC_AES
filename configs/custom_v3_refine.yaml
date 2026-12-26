@@ -1,14 +1,11 @@
 defaults:
   - custom_v3
   - override env: maze_custom_v3_refine
-  - override variant: dac
+  - override variant: refine/dac
   - _self_
 
 output_dir: results/maze_custom_v3_refine_fix2
 training:
   action_processing_version: 2
-variant:
-  agent:
-    _target_: dac_aes.agents.DACRefine
 wandb_cfg:
-  group: maze_custom_v3_refine_steady_fix2
+  group: maze_custom_v3_refine_${mode.name}_fix2

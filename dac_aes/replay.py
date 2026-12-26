@@ -4,15 +4,19 @@ import torch
 
 class ReplayBuffer:
     def __init__(self, capacity, seed, device, observation_dim=2, action_dim=2,
-                 coordinate_dtype=np.float32):
+                 coordinate_dtype=np.float32, store_action_phase=False):
         self.capacity, self.device = capacity, device
         widths = (observation_dim, action_dim, 1, observation_dim, 1)
         self.arrays = tuple(np.empty((capacity, width), dtype=coordinate_dtype if i in (0, 1, 3) else np.float32)
                             for i, width in enumerate(widths))
+        if store_action_phase:
+            self.arrays += (np.empty((capacity, 1), dtype=np.int64),)
         self.rng = np.random.default_rng(seed)
         self.position = self.size = 0
 
     def add(self, *values):
+        if len(values) != len(self.arrays):
+            raise ValueError('Replay transition does not match the configured fields')
         for array, value in zip(self.arrays, values):
             array[self.position] = value
         self.position = (self.position + 1) % self.capacity

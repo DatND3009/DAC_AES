@@ -1,0 +1,5 @@
+defaults:
+  - /variant/dac_dynamic_alpha@_here_
+  - _self_
+agent:
+  _target_: dac_aes.agents.DACDynamicAlphaRefine

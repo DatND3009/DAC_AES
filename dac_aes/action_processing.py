@@ -1,4 +1,5 @@
 import math
+from contextlib import contextmanager
 
 import numpy as np
 import torch
@@ -40,16 +41,43 @@ def obstacle_rectangles(mask):
 
 
 class CollisionActionFold(nn.Module):
-    def __init__(self, mask, backoff=0.01):
+    def __init__(self, mask, backoff=0.01, phase_masks=None):
         super().__init__()
         if not 0 < backoff < 0.5:
             raise ValueError('Action backoff must lie between 0 and 0.5 grid units')
         self.backoff = float(backoff)
         rectangles = torch.tensor(obstacle_rectangles(mask), dtype=torch.float64).reshape(-1, 4)
         self.register_buffer('rectangles', rectangles)
+        self.batch_phases = None
+        if phase_masks is not None:
+            phases = [obstacle_rectangles(phase_mask) for phase_mask in phase_masks]
+            count = max(map(len, phases))
+            bank = [phase+[phase[0]]*(count-len(phase)) for phase in phases]
+            self.register_buffer('rectangle_bank', torch.tensor(bank, dtype=torch.float64))
+            self.rectangles = self.rectangle_bank[0]
         self.register_buffer('bounds', torch.tensor(mask.shape[::-1], dtype=torch.float64))
         self.register_buffer('quadrants', torch.tensor([[1., 1.], [1., -1.], [-1., 1.], [-1., -1.]],
                                                      dtype=torch.float64), persistent=False)
+
+    def set_phase(self, phase):
+        if hasattr(self, 'rectangle_bank'):
+            self.rectangles = self.rectangle_bank[phase]
+        elif phase != 0:
+            raise ValueError('Static action processor has no drift phases')
+
+    @contextmanager
+    def context(self, phases):
+        previous = self.batch_phases
+        self.batch_phases = phases
+        try:
+            yield
+        finally:
+            self.batch_phases = previous
+
+    def _rectangles(self):
+        if self.batch_phases is not None and hasattr(self, 'rectangle_bank'):
+            return self.rectangle_bank[self.batch_phases]
+        return self.rectangles
 
     def geometry(self, state, action):
         state, action = state.double(), action.double()
@@ -64,7 +92,8 @@ class CollisionActionFold(nn.Module):
         outer = torch.where(moving, outer, torch.full_like(outer, math.inf))
         distance = outer.amin(dim=-1, keepdim=True)
         if len(self.rectangles):
-            low, high = self.rectangles[:, :2], self.rectangles[:, 2:]
+            rectangles = self._rectangles()
+            low, high = rectangles[..., :2], rectangles[..., 2:]
             first = (low-state.unsqueeze(-2))/divisor.unsqueeze(-2)
             second = (high-state.unsqueeze(-2))/divisor.unsqueeze(-2)
             inside = ((state.unsqueeze(-2) > low) & (state.unsqueeze(-2) < high))
@@ -111,7 +140,8 @@ class CollisionActionFold(nn.Module):
                    | ((state[:, None, :] == self.bounds) & positive)).any(-1)
         if len(self.rectangles):
             point = state[:, None, :]
-            low, high = self.rectangles[:, :2], self.rectangles[:, 2:]
+            rectangles = self._rectangles()
+            low, high = rectangles[..., :2], rectangles[..., 2:]
             interior = (point > low) & (point < high)
             enters = (interior[:, None, :, :]
                       | ((point == low)[:, None, :, :] & positive[None, :, None, :])
@@ -166,6 +196,10 @@ class RefinedDACActor(Actor):
         log_zero_mass = torch.logsumexp(log_quadrant, -1, keepdim=True).clamp_max(0)
         zero = (action == 0).all(-1, keepdim=True)
         return torch.where(has_atom & zero, log_zero_mass, result).float()
+
+    def sample_action(self, state):
+        raw = self.distribution(state).rsample().double()
+        return self.process(state, raw.tanh().clamp(-1+1e-12, 1-1e-12))
 
     def sample(self, state):
         distribution = self.distribution(state)
