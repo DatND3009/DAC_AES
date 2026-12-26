@@ -64,12 +64,11 @@
   "episode_end": "target_hit",
   "target_resampling": "on_reward_reset_in_drift_random",
   "action_processing": {
-    "method": "radial_collision_fold",
-    "backoff": 0.01,
-    "log_prob": "sum_of_preimage_densities",
+    "method": "first_wall_contact",
+    "log_prob": "squashed_gaussian_at_refined_action",
     "execution": "processed_displacement",
     "replay": "processed_actions",
-    "numerics_version": 2,
+    "numerics_version": 4,
     "replay_geometry": "layout_at_collection_for_each_transition"
   },
   "sessions": 15,

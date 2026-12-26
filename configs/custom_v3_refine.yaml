@@ -6,6 +6,6 @@ defaults:
 
 output_dir: results/maze_custom_v3_refine_fix2
 training:
-  action_processing_version: 2
+  action_processing_version: 4
 wandb_cfg:
   group: maze_custom_v3_refine_${mode.name}_fix2

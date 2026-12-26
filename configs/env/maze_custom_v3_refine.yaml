@@ -6,4 +6,3 @@ target_mode: ${mode.target_mode}
 drift_steps: [30000, 60000, 90000, 120000]
 door_min_jump: 15
 fixed_targets: [[75, 25], [25, 75]]
-action_backoff: 0.01

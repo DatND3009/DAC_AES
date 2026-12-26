@@ -41,42 +41,20 @@ Tọa độ và action được giữ float64 trong geometry, environment và re
 Neural networks vẫn tính float32. Các protocol cũ giữ replay float32 và core
 chuyển động cũ.
 
-## Cách lùi và mật độ xác suất
+## Action tại điểm chạm và epsilon
 
-Action không va chạm giữ nguyên. Với action va chạm, giữ hướng và đưa endpoint
-về dải rộng tối đa **0.01 ô trước điểm chạm**. Khoảng lùi thay đổi theo độ dài
-action ban đầu để không dồn toàn bộ xác suất vào đúng một mặt tường.
+Actor lấy mẫu Gaussian rồi qua tanh. Nếu đoạn di chuyển xuyên tường,
+processor cắt đoạn tại điểm chạm đầu tiên và trả `(dx, dy)` tới điểm đó.
+Nếu đã sát tường và hướng vào tường thì displacement bằng zero.
 
-Gọi r là độ dài action, D là khoảng cách tới va chạm đầu tiên theo hướng đó,
-R là độ dài lớn nhất trong miền action [-1,1]² theo cùng hướng, và
-w = min(0.01, D/2). Processor dùng:
+Với action đã cắt `a`, dùng `z = atanh(a)` và `epsilon = (z - mean) / std`
+để tính log-prob Gaussian với Jacobian tanh như thường. Đây là log-prob
+Gaussian đánh giá tại action đã sửa. Khi action hợp lệ từ đầu, sample giữ
+latent gốc. Với replay, actor tính log-prob từ action đã lưu. Gradient
+actor đi qua action đã xử lý theo reparameterization.
 
-```
-r_out = r                                  nếu r <= D
-r_out = D - w * (r - D) / (R - D)          nếu r > D
-```
-
-Nhánh va chạm gập phần đuôi vào dải [D-w,D], không đổi hướng. Vì vậy một
-action cuối cùng có thể có hai tiền ảnh: một action vốn hợp lệ và một action
-đã được gập lại. Mật độ cuối cùng là tổng mật độ từ hai nhánh, có hệ số
-Jacobian đổi biến. Không lấy Gaussian.log_prob tại action đã sửa để thay cho
-mật độ sau xử lý. Khi vị trí nằm trong vùng trống và D > 0, phép gập liên tục,
-có đạo hàm trên từng nhánh; actor dùng reparameterization gradient qua action
-sau xử lý.
-
-Numerics version 2 bỏ guard tuyệt đối 1e-10: guard này từng biến các action
-rất nhỏ thành zero và làm mất nhánh xác suất nguồn. Công thức bán kính được
-viết lại để tránh phép trừ hai số gần bằng nhau. Nhánh lấy mẫu giữ log-density
-ổn định từ Gaussian gốc để không phải đảo atanh của một giá trị đã bão hòa.
-
-Nếu vị trí nằm đúng trên mặt tường/biên, các hướng bị chặn có D = 0 và cùng
-trở thành action zero. Khi đó log-prob tại zero là log của tổng xác suất các
-góc phần tư bị chặn, tính từ Gaussian CDF. Đây là khối xác suất, không phải
-mật độ Gaussian tại tọa độ zero. Actor dùng score-function estimator có
-baseline V tại những state này; các state trong vùng trống vẫn dùng
-reparameterization. SAC dùng Q tại action zero làm baseline chỉ phụ thuộc
-state; các bản DAC dùng V. Đạo hàm log-CDF ở đuôi âm lớn được tính ổn định bằng
-Mills ratio. atanh vẫn dùng guard miền mở 1e-12.
+`atanh` dùng giá trị float64 kế sát biên khi action bằng `±1`. Log-prob
+và MSE refine dùng float64 để tránh tràn khi bình phương giá trị lớn.
 
 Replay của refine lưu thêm phase cửa cho mỗi transition. Khi tính loss,
 processor dùng layout lúc thu transition đó, kể cả khi batch trộn nhiều
@@ -105,7 +83,8 @@ Vòng train không quét loss/gradient tìm inf/nan, kiểm tra lại đường 
 hoặc tính các metric chẩn đoán displacement ở từng step.
 
 Đây là protocol riêng revision 1; không ghi đè runs hoặc cache v3 revision 2.
-Các run fix2 có `training.action_processing_version = 2` trong W&B config.
+W&B config dùng `training.action_processing_version = 4` cho bản cắt tại
+tường và tính lại epsilon. Giữ tên group để tra cứu các runs theo cùng ID.
 Group và thư mục fix2 tách khỏi các run refine trước bản sửa.
 Giữ nguyên ID, cấu hình thực nghiệm và đường dẫn của cả 90 runs.
 Khi tương tác, policy chỉ lấy action sau xử lý; không tính log-prob rồi bỏ đi.
@@ -127,7 +106,7 @@ Log-prob vẫn được tính trong các loss cần dùng.
 6 runs × 150.000 steps. CUDA được yêu cầu khi bật training.cuda; refine
 không âm thầm chuyển sang CPU nếu cấu hình đang yêu cầu GPU.
 
-## Kiểm tra mở rộng 90 runs
+## Kiểm tra 90 runs ở bản gập trước đây
 
 - Đối chiếu lịch cửa và target với v3 ở cả 3 modes × 6 seeds; kiểm tra
   reset giữ clock, random target theo episode và đưa agent khỏi cửa đóng.

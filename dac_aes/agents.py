@@ -48,10 +48,13 @@ class ActorCritic:
         return action[0].cpu().numpy()
 
     @staticmethod
-    def critic_loss(q1, q2, target):
+    def _mse(prediction, target):
+        return F.mse_loss(prediction, target)
+
+    def critic_loss(self, q1, q2, target):
         # Upstream uses a separate Adam for each Q. The parameter sets are
         # disjoint, so a joint optimizer with this sum gives the same gradients.
-        return 0.5 * (F.mse_loss(q1, target) + F.mse_loss(q2, target))
+        return 0.5 * (self._mse(q1, target) + self._mse(q2, target))
 
     def metrics(self):
         metrics = {name: value.item() for name, value in self.losses.items()}
@@ -59,10 +62,6 @@ class ActorCritic:
         if self.aes is not None:
             metrics.update(self.aes.scalars())
         return metrics
-
-    def actor_loss(self, state, action, terms):
-        return terms.mean()
-
 
 class SAC(ActorCritic):
     """SAC v2: twin Q/Q targets, automatic temperature, no V network."""
@@ -92,7 +91,7 @@ class SAC(ActorCritic):
 
         new_action, log_pi = self.actor.sample(state)
         q = torch.minimum(self.q1(state, new_action), self.q2(state, new_action))
-        actor_loss = self.actor_loss(state, new_action, self.temperature * log_pi - q)
+        actor_loss = (self.temperature * log_pi - q).mean()
         updates = [(self.q_opt, critic_loss), (self.actor_opt, actor_loss)]
         self.losses = {"critic_loss": critic_loss.detach(), "actor_loss": actor_loss.detach(),
                        "policy_entropy": -log_pi.detach().mean()}
@@ -197,7 +196,7 @@ class DAC(ActorCritic):
         return reward / self.temperature if self.reward_normalized else reward
 
     def actor_objective(self, state, action, log_pi, log_ratio, q):
-        return self.actor_loss(state, action, self.entropy_weight*self.rho*(log_pi-log_ratio)-q)
+        return (self.entropy_weight*self.rho*(log_pi-log_ratio)-q).mean()
 
     def update(self, batch, step):
         state, action, reward, next_state, done = batch
@@ -226,7 +225,7 @@ class DAC(ActorCritic):
             action_dim = action.shape[-1]
             entropy = self.rho * surprise_pi + (1 - self.rho) * surprise_replay.clamp(-action_dim, action_dim)
             value_target = torch.minimum(q1_pi, q2_pi) + self.entropy_weight * entropy
-        value_loss = 0.5 * F.mse_loss(self.value(state), value_target)
+        value_loss = 0.5 * self._mse(self.value(state), value_target)
         # The paper specifies clipped double Q for the actor as well as V.
         actor_loss = self.actor_objective(state, new_action, log_pi, log_ratio_pi,
                                           torch.minimum(q1_pi, q2_pi))
@@ -243,24 +242,9 @@ class DAC(ActorCritic):
 class RefinedActions:
     from .action_processing import RefinedDACActor as actor_type
 
-    def actor_loss(self, state, action, terms):
-        at_boundary = self.actor.processor.boundary_quadrants(state).any(-1)
-        if not at_boundary.any().item():
-            return terms.mean()
-        source = tuple(t[at_boundary] for t in self.actor._sample_source)
-        processor = self.actor.processor
-        phases = processor.batch_phases
-        with processor.context(None if phases is None else phases[at_boundary]):
-            score = self.actor.log_prob(state[at_boundary], action[at_boundary].detach(), source=source)
-        with torch.no_grad():
-            selected_state = state[at_boundary]
-            if hasattr(self, 'value'):
-                baseline = self.value(selected_state)
-            else:
-                zero = torch.zeros_like(action[at_boundary])
-                baseline = torch.minimum(self.q1(selected_state, zero), self.q2(selected_state, zero))
-            advantage = terms[at_boundary]+baseline
-        return (terms[~at_boundary].sum()+(score*advantage).sum())/len(state)
+    @staticmethod
+    def _mse(prediction, target):
+        return F.mse_loss(prediction.double(), target.double())
 
     def update(self, batch, step):
         phases = batch[5].squeeze(-1).long() if len(batch) == 6 else None
@@ -347,10 +331,9 @@ class DACDynamicAlpha(DAC):
             surprise_replay = log_ratio_replay - rho.log() - log_pi_replay
             entropy = rho * surprise_pi + (1 - rho) * surprise_replay.clamp(-self.action_dim, self.action_dim)
             value_target = torch.minimum(q1_pi, q2_pi) + self.entropy_weight * entropy
-        value_loss = 0.5 * F.mse_loss(self.value(state), value_target)
-        actor_loss = self.actor_loss(state, new_action,
-                                     self.entropy_weight*rho*(log_pi-log_ratio_pi)
-                                     - torch.minimum(q1_pi, q2_pi))
+        value_loss = 0.5 * self._mse(self.value(state), value_target)
+        actor_loss = (self.entropy_weight*rho*(log_pi-log_ratio_pi)
+                      - torch.minimum(q1_pi, q2_pi)).mean()
         alpha_loss = self.alpha_objective(alpha, log_ratio_pi, log_pi, log_ratio_replay, log_pi_replay)
         alpha_reg = 0.5 * self.alpha_regularization * sum(p.square().sum() for p in self.alpha_network.parameters())
         updates = [(self.q_opt, critic_loss), (self.actor_opt, actor_loss),

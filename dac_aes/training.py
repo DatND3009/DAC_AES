@@ -82,13 +82,12 @@ def train_environment(cfg, output, run):
                                      "encoding": "cell_id = y * width + x; one post-action visit per step"}
     if hasattr(agent, 'process_action'):
         metadata['action_processing'] = {
-            'method': 'radial_collision_fold', 'backoff': env.action_backoff,
-            'log_prob': 'sum_density_over_identity_and_folded_preimages',
+            'method': 'first_wall_contact',
+            'log_prob': 'squashed_gaussian_at_refined_action',
             'replay_action': 'processed', 'loss_action': 'processed',
             'execution': 'processed_displacement_without_second_collision_projection',
             'coordinate_dtype': 'float64'}
-        metadata['action_processing']['numerics_version'] = 2
-        metadata['action_processing']['boundary_entropy'] = 'zero_atom_mass_plus_continuous_density'
+        metadata['action_processing']['numerics_version'] = tr.action_processing_version
         metadata['action_processing']['replay_geometry'] = 'layout_at_collection' if env.door_drift else 'static'
     if run is not None:
         metadata["wandb_run_id"] = run.id
