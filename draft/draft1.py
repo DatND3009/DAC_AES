@@ -8,6 +8,7 @@ import re
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -18,9 +19,9 @@ PROJECT = "datndteam/DAC_AES"
 ROOT = Path(__file__).resolve().parents[1]
 CACHE_ROOT = ROOT / "results" / "wandb_cache"
 REPORTS_ROOT = ROOT / "reports"
-PROTOCOL = "maze_custom_v3"
-PROTOCOL_REVISION = 2
-REPORT_TITLE = "Maze custom v3: 2 adjacent-room targets, reset on reward"
+PROTOCOL = "maze_custom_v3_refine"
+PROTOCOL_REVISION = 1
+REPORT_TITLE = "Maze custom v3 refine: SAlpha, 2 targets, reset on reward"
 STEP = 150_000
 INTERVAL = 1_000
 PHASE_LENGTH = 30_000
@@ -57,9 +58,9 @@ def finite(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
-def load_manifest(version="v3"):
-    if version != "v3":
-        raise ValueError("This script only plots the current custom v3 setting")
+def load_manifest(version="v3_refine"):
+    if version != "v3_refine":
+        raise ValueError("This script plots maze custom v3 refine")
     path = ROOT / "experiments" / f"{PROTOCOL}.json"
     manifest = json.loads(path.read_text(encoding="utf-8"))
     specs = manifest["runs"]
@@ -70,8 +71,11 @@ def load_manifest(version="v3"):
     if (manifest.get("protocol_revision") != PROTOCOL_REVISION or manifest.get("target_count") != 2
             or manifest.get("target_rooms") != [1, 2] or manifest.get("reset_position") != [0.5, 0.5]
             or manifest.get("episode_length") is not None or manifest.get("episode_end") != "target_hit"):
-        raise ValueError("Custom v3 must use revision 2: two adjacent-room targets and reward-ended episodes")
-    if len(specs) != 90 or len({r["run_id"] for r in specs}) != 90:
+        raise ValueError("Custom v3 refine must use revision 1: two adjacent-room targets and reward-ended episodes")
+    if (manifest.get("action_processing", {}).get("method") != "salpha_first_contact_backoff"
+            or manifest["action_processing"].get("numerics_version") != 7):
+        raise ValueError("Expected the SAlpha v3 refine manifest")
+    if len(specs) != 90 or {r["run_id"] for r in specs} != {f"maze_{i}" for i in range(431, 521)}:
         raise ValueError(f"{path.name}: expected 90 distinct runs")
     if Counter((r["model"], r["mode"]) for r in specs) != Counter({(m, d): 6 for m in MODELS for d in MODES}):
         raise ValueError(f"{path.name}: expected five models, three modes and six seeds")
@@ -130,9 +134,11 @@ def cached_history(manifest, spec):
     path = CACHE_ROOT / protocol / f"{spec['run_id']}.json"
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
-        expected = {"cache_version": 1, "protocol": protocol, "base_url": BASE_URL, "project": PROJECT,
+        expected = {"cache_version": 2, "protocol": protocol, "base_url": BASE_URL, "project": PROJECT,
                     "state": "finished", "interval": INTERVAL, "fields": FIELDS, **spec}
         if any(document.get(key) != value for key, value in expected.items()) or not document.get("wandb_id"):
+            return None
+        if not matches_spec(SimpleNamespace(**document), manifest, spec):
             return None
         document["history"] = normalize_history(document["history"], spec)
         return document
@@ -151,10 +157,15 @@ def matches_spec(run, manifest, spec):
             or env.get("episode_length") is not None
             or env.get("fixed_targets") != manifest["fixed_targets"]):
         return False
-    return (run.state == "finished" and run.group == f"{manifest['protocol']}_{spec['mode']}"
+    group = manifest["wandb_group"].replace("${mode.name}", spec["mode"])
+    processing = manifest["action_processing"]
+    return (run.state == "finished" and run.group == group
             and config.get("seed") == spec["seed"] and variant.get("name") == spec["model"]
             and training.get("total_steps") == STEP and mode.get("name") == spec["mode"]
-            and env.get("_target_", "").endswith(".MazeCustomV3")
+            and env.get("_target_", "").endswith(".MazeCustomV3Refine")
+            and training.get("action_processing_method") == "salpha"
+            and training.get("action_processing_version") == processing["numerics_version"]
+            and env.get("wall_backoff") == processing["wall_backoff"]
             and tuple(env.get("drift_steps", [])) == DRIFT_STEPS
             and env.get("door_drift") == spec["door_drift"] and env.get("target_mode") == spec["target_mode"]
             and env.get("door_min_jump") == manifest["door_min_jump"])
@@ -193,9 +204,9 @@ def load_histories(manifest, refresh=False, offline=False, api=None):
                 print(f"Skipped {run.name} ({run.id}): {error}", flush=True)
                 reasons[run.name] = str(error)
                 continue
-            document = {"cache_version": 1, "protocol": manifest["protocol"], "base_url": BASE_URL,
+            document = {"cache_version": 2, "protocol": manifest["protocol"], "base_url": BASE_URL,
                         "project": PROJECT, "state": run.state, "interval": INTERVAL, "fields": FIELDS,
-                        **spec, "wandb_id": run.id, "group": run.group, "history": history}
+                        **spec, "wandb_id": run.id, "group": run.group, "config": dict(run.config), "history": history}
             path = CACHE_ROOT / manifest["protocol"] / f"{run.name}.json"
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(document, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
@@ -389,6 +400,7 @@ def export_provenance(directory, manifest, documents, files, created_at):
                 "target_rooms": manifest["target_rooms"], "fixed_targets": manifest["fixed_targets"],
                 "reset_position": manifest["reset_position"], "episode_end": manifest["episode_end"],
                 "target_resampling": manifest["target_resampling"],
+                "action_processing": manifest["action_processing"],
                 "reward_scope": "Cumulative across all rewarded episode resets in one 150k-step run",
                 "project": PROJECT, "base_url": BASE_URL, "metric_fields": FIELDS,
                 "total_steps": STEP, "logging_interval": INTERVAL, "drift_steps": DRIFT_STEPS,
@@ -401,7 +413,8 @@ def export_provenance(directory, manifest, documents, files, created_at):
                                          for d in sorted(documents.values(), key=lambda d: d["run_id"])]}
     (directory / "report.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     lines = [f"# {REPORT_TITLE}", "", f"Generated {created_at} (UTC).", "",
-             "Current custom v3 (revision 2): two targets in the right and upper rooms; no targets in the start or diagonal rooms.",
+             "Maze custom v3 refine: SAlpha with two targets in the right and upper rooms; no targets in the start or diagonal rooms.",
+             "Gaussian actions are projected along their ray, with wall backoff. Environment, replay and losses use processed actions.",
              "A +1 target hit ends the episode and resets the agent to (0.5, 0.5). There is no episode step limit; the run lasts 150,000 steps.",
              "drift_random resamples both targets after each rewarded reset. steady and drift_fixed keep both targets fixed.", "",
              "90 complete runs. Five model rows, three mode columns, six seeds (42–47) per panel.",
@@ -431,8 +444,8 @@ def export_provenance(directory, manifest, documents, files, created_at):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Plot the new custom v3: two adjacent-room targets, reward-ended episodes, mean ± SD across six seeds.")
-    parser.add_argument("--version", choices=("v3",), default="v3", help="Only the current custom v3 revision is supported")
+    parser = argparse.ArgumentParser(description="Plot all 90 custom v3 refine SAlpha runs: reward, coverage and phase comparisons, mean ± SD across six seeds.")
+    parser.add_argument("--version", choices=("v3_refine",), default="v3_refine", help="Maze custom v3 refine SAlpha")
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--refresh", action="store_true")
     source.add_argument("--offline", action="store_true")

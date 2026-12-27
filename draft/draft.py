@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -63,6 +64,46 @@ def file_hash(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def download_entry(artifact, filename, directory):
+    for attempt in range(3):
+        try:
+            return artifact.get_entry(filename).download(root=str(directory))
+        except Exception as error:
+            if attempt == 2:
+                raise
+            print(f"Retry {attempt+1}/2 downloading {filename}: {type(error).__name__}", flush=True)
+            time.sleep(attempt+1)
+
+
+def cache_diagnostic_artifact(manifest, spec, document, api):
+    directory = ARTIFACTS_DIR / document["wandb_id"]
+    filenames = ("run.json", "visited_cells.npy", "coverage.jsonl", "events.jsonl", "episodes.jsonl")
+    if all((directory / name).is_file() for name in (*filenames, "artifact_source.json")):
+        metadata = json.loads((directory / "run.json").read_text(encoding="utf-8"))
+        candidate = SimpleNamespace(state="finished", group=document["group"], config=metadata["config"])
+        if metadata.get("wandb_run_id") == document["wandb_id"] and curves.matches_spec(candidate, manifest, spec):
+            return directory
+    remote = api.run(f"{PROJECT}/{document['wandb_id']}")
+    if remote.name != spec["run_id"] or not curves.matches_spec(remote, manifest, spec):
+        raise ValueError(f"{spec['run_id']}: diagnostic artifact run does not match manifest")
+    collection = f"{PROJECT}/{document['wandb_id']}-results"
+    artifacts = [a for a in remote.logged_artifacts() if a.type == "maze-results" and not a.is_link
+                 and a.source_qualified_name.rsplit(":", 1)[0] == collection]
+    if not artifacts:
+        raise ValueError(f"{spec['run_id']}: no run-owned result artifact")
+    artifact = max(artifacts, key=lambda a: int(a.source_version.removeprefix("v")))
+    absent = [name for name in filenames if name not in artifact.manifest.entries]
+    if absent:
+        raise ValueError(f"{spec['run_id']}: missing diagnostic files {absent}")
+    directory.mkdir(parents=True, exist_ok=True)
+    for name in filenames:
+        download_entry(artifact, name, directory)
+    source = {"wandb_id": document["wandb_id"], "artifact_id": artifact.id,
+              "artifact_name": artifact.source_qualified_name, "visits_file": "visited_cells.npy"}
+    (directory / "artifact_source.json").write_text(json.dumps(source, indent=2)+"\n", encoding="utf-8")
+    return directory
+
+
 def load_counts(manifest, spec, document, api=None, offline=False, refresh=False):
     run_id = document["wandb_id"]
     if not re.fullmatch(r"[A-Za-z0-9_-]+", run_id):
@@ -79,7 +120,7 @@ def load_counts(manifest, spec, document, api=None, offline=False, refresh=False
         api = api or get_api()
         remote = api.run(f"{PROJECT}/{run_id}")
         if remote.name != spec["run_id"] or not curves.matches_spec(remote, manifest, spec):
-            raise ValueError(f"{spec['run_id']}: remote run no longer matches the current v3 manifest")
+            raise ValueError(f"{spec['run_id']}: remote run no longer matches the v3 refine SAlpha manifest")
         collection = f"{PROJECT}/{run_id}-results"
         artifacts = [artifact for artifact in remote.logged_artifacts()
                      if artifact.type == "maze-results" and not artifact.is_link
@@ -92,8 +133,8 @@ def load_counts(manifest, spec, document, api=None, offline=False, refresh=False
         if "run.json" not in entries or filename not in entries:
             raise ValueError(f"{spec['run_id']}: artifact has no run metadata or exact 150k visit data")
         directory.mkdir(parents=True, exist_ok=True)
-        artifact.get_entry("run.json").download(root=str(directory))
-        artifact.get_entry(filename).download(root=str(directory))
+        download_entry(artifact, "run.json", directory)
+        download_entry(artifact, filename, directory)
         source = {"wandb_id": run_id, "artifact_id": artifact.id,
                   "artifact_name": artifact.source_qualified_name, "visits_file": filename}
         identity_path.write_text(json.dumps(source, indent=2) + "\n", encoding="utf-8")
@@ -103,7 +144,7 @@ def load_counts(manifest, spec, document, api=None, offline=False, refresh=False
     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
     candidate = SimpleNamespace(state="finished", group=document["group"], config=metadata.get("config", {}))
     if metadata.get("wandb_run_id") != run_id or not curves.matches_spec(candidate, manifest, spec):
-        raise ValueError(f"{spec['run_id']}: artifact is not from the current two-target v3 run")
+        raise ValueError(f"{spec['run_id']}: artifact is not from the v3 refine SAlpha run")
     filename = source.get("visits_file") or (trajectory_path.name if trajectory_path.exists() else snapshot_path.name)
     if filename not in (trajectory_path.name, snapshot_path.name):
         raise ValueError("Unexpected cached visit filename")
@@ -179,7 +220,7 @@ def plot_heatmaps(directory, manifest, groups, vmax=10.0, no_show=False):
                        shrink=.6, ticks=[0, vmax / 2, vmax], extend="max")
     bar.ax.set_yticklabels(["0", f"{vmax / 2:g}", f">={vmax:g}"])
     bar.set_label("Pooled visits per 1x1 cell (sum over selected seeds)")
-    fig.suptitle("Custom v3: zero-reward seeds at 150k steps\n"
+    fig.suptitle("Custom v3 refine (SAlpha): zero-reward seeds at 150k steps\n"
                  "Each heatmap sums every seed with final total reward = 0", fontsize=14)
     fig.supxlabel("x — cyan crosses: shared fixed targets in steady/drift_fixed", fontsize=10)
     fig.supylabel("y")
@@ -224,12 +265,13 @@ def export_report(directory, manifest, documents, groups, figure, vmax, created_
                 "created_at_utc": created_at, "project": PROJECT, "base_url": BASE_URL, "step": STEP,
                 "selection_rule": "Final train/total_reward at step 150000 == 0; all six seeds checked per model/mode",
                 "aggregation": "Cellwise sum of visit histograms; no averaging or best-seed selection",
+                "action_processing": manifest["action_processing"],
                 "color_scale": {"type": "linear", "vmin": 0, "vmax": vmax, "shared_across_panels": True},
                 "figure": figure, "groups": selection,
                 "manifest_sha256": file_hash(ROOT / "experiments" / f"{PROTOCOL}.json"),
                 "script_sha256": file_hash(Path(__file__))}
     (directory / "report.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
-    text = ("# Custom v3: zero-reward seed heatmaps at 150k\n\n"
+    text = ("# Custom v3 refine (SAlpha): zero-reward seed heatmaps at 150k\n\n"
             "Five model rows and three mode columns. Every one of the six seeds is checked using its exact final cumulative reward. "
             "Only seeds with total_reward == 0 are pooled. A seed with reward > 0 is excluded even if it earned just one point.\n\n"
             "Each panel sums 1x1-cell visit counts from actions 1–150,000 of every selected seed. "
@@ -248,7 +290,7 @@ def export_report(directory, manifest, documents, groups, figure, vmax, created_
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Custom v3: pool zero-reward seeds into fifteen heatmaps at 150k steps.")
+    parser = argparse.ArgumentParser(description="Custom v3 refine SAlpha: pool zero-reward seeds into fifteen heatmaps at 150k steps.")
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--refresh", action="store_true", help="Refresh both scalar histories and selected visit artifacts")
     source.add_argument("--offline", action="store_true", help="Use complete cached histories and visit data only")

@@ -1,0 +1,58 @@
+profiles:
+  steady43:
+    seed: 43
+    steps: 12000
+    snapshots: [5000, 12000]
+    trace:
+      windows: [[1900, 2400], [4300, 5300], [9500, 10500]]
+      probe_every: 50
+      anchor_states: [[9.5, 7.5], [14.5, 7.5], [6.5, 7.5]]
+  door47:
+    seed: 47
+    steps: 5000
+    snapshots: [5000]
+    trace:
+      windows: [[3450, 3750]]
+      probe_every: 10
+      anchor_states: [[47.5, 83.5], [50.5, 83.5], [51.5, 82.5]]
+  drift46:
+    seed: 46
+    steps: 56000
+    snapshots: [30000, 56000]
+    trace:
+      windows: [[32350, 32650], [54600, 55800]]
+      probe_every: 20
+      anchor_states: [[47.5, 84.5], [36.5, 53.5]]
+      compare_initial_layout: true
+
+runs:
+  inspect_01:
+    profile: steady43
+    model: dac
+    mode: steady
+    reference: maze_432
+    question: Thu hẹp vùng di chuyển ở DAC
+  inspect_02:
+    profile: steady43
+    model: sac
+    mode: steady
+    reference: maze_438
+    question: Đối chiếu SAC với DAC cùng seed
+  inspect_03:
+    profile: door47
+    model: dac
+    mode: drift_fixed
+    reference: maze_502
+    question: Đổi hướng trong khe cửa lên phòng chéo
+  inspect_04:
+    profile: drift46
+    model: sac
+    mode: steady
+    reference: maze_441
+    question: Đường đi của SAC với cửa cố định
+  inspect_05:
+    profile: drift46
+    model: sac
+    mode: drift_fixed
+    reference: maze_495
+    question: Cửa cũ bị chặn và đường mới xuất hiện
