@@ -56,7 +56,7 @@ def run_inspection(cfg, trace, reference, output, run):
         _, reset_info = env.reset(seed=cfg.seed)
         env.action_space.seed(cfg.seed)
         agent_spec = OmegaConf.create(OmegaConf.to_container(cfg.variant.agent, resolve=True))
-        agent_spec.config = OmegaConf.merge(training, {
+        agent_spec.config = OmegaConf.merge(OmegaConf.to_container(training, resolve=True), {
             "observation_dim": env.observation_space.shape[0],
             "action_dim": env.action_space.shape[0],
         })
