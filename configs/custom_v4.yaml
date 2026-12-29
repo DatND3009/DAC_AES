@@ -1,0 +1,8 @@
+defaults:
+  - custom_v3_refine
+  - override env: maze_custom_v4
+  - _self_
+
+output_dir: results/maze_custom_v4
+wandb_cfg:
+  group: maze_custom_v4_${mode.name}

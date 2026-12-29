@@ -140,7 +140,10 @@ def train_environment(cfg, output, run):
             if info.get("door_changed", False):
                 event_log.write(json.dumps({"step": step, "event": "door_change", "phase": info["phase"],
                                             "door_openings": info["door_openings"],
-                                            "door_projection": info.get("door_projection")}) + "\n")
+                                            "door_projection": info.get("door_projection"),
+                                            **info.get("door_change_details", {})}) + "\n")
+            for event in info.get("events", ()):
+                event_log.write(json.dumps({"step": step, **event}) + "\n")
             if hit >= 0:
                 target_hits[hit] += 1
                 event_log.write(json.dumps({"step": step, "event": "target_hit", "target": hit, "reward": reward}) + "\n")
