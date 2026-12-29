@@ -1,0 +1,38 @@
+protocol: maze_v4_entropy_inspection
+config_name: custom_v4
+seed: 43
+mode: steady
+steps: 20000
+learning_starts: 1000
+batch_size: 256
+buffer_size: 1000000
+alpha: 0.5
+beta: 1.0
+log_every: 500
+checkpoints: [1000, 5000, 10000, 20000]
+diagnostics:
+  every: 500
+  samples_per_state: 128
+  seed: 43001
+  anchor_states: [[9.5, 7.5], [14.5, 7.5], [6.5, 7.5], [9.5, 12.5], [14.5, 12.5]]
+runs:
+  A:
+    run_id: inspect_entropy_A
+    actor_entropy: dac
+    value_entropy: mixture
+    purpose: DAC hiện tại, đo lại hướng Q và các thành phần gradient
+  B:
+    run_id: inspect_entropy_B
+    actor_entropy: dac
+    value_entropy: policy
+    purpose: Kiểm tra ảnh hưởng của entropy hỗn hợp trong target V
+  C:
+    run_id: inspect_entropy_C
+    actor_entropy: policy
+    value_entropy: mixture
+    purpose: Kiểm tra ảnh hưởng của công thức entropy trong cập nhật actor
+  D:
+    run_id: inspect_entropy_D
+    actor_entropy: policy
+    value_entropy: policy
+    purpose: Đối chứng entropy policy, giữ Q/V và beta cố định của DAC
