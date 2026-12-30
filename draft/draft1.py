@@ -417,19 +417,23 @@ def passage_by_seed(runs):
     save(fig, "first_passage_by_seed.png")
 
 
-def heatmaps(runs):
+def heatmaps(runs, start_step=145000, stop_step=150000):
+    assert 0 <= start_step < stop_step <= 150000
+    OUT.mkdir(parents=True, exist_ok=True)
+    suffix = f"{start_step//1000}k_{stop_step//1000}k"
     fig, axes = plt.subplots(2, 2, figsize=(10, 10))
     fig.subplots_adjust(left=.065, right=.87, top=.89, bottom=.09, hspace=.23, wspace=.15)
-    fig.suptitle("Maze v4 / Heatmap 150k bước, cộng đủ 10 seed mỗi nhóm", x=.035, y=.97, ha="left", fontsize=15, weight="bold")
+    fig.suptitle(f"Maze v4 / Heatmap {start_step//1000}k–{stop_step//1000}k, đủ 10 seed mỗi nhóm", x=.035, y=.97, ha="left", fontsize=15, weight="bold")
     arrays = {}
     cmap = plt.get_cmap("hot").copy()
     cmap.set_bad("#050505")
     for row, model in enumerate(MODELS):
         for col, mode in enumerate(MODES):
-            counts = sum((np.bincount(runs[model, mode, seed]["cells"], minlength=10000).reshape(100, 100) for seed in SEEDS),
+            counts = sum((np.bincount(runs[model, mode, seed]["cells"][start_step:stop_step], minlength=10000).reshape(100, 100) for seed in SEEDS),
                          np.zeros((100, 100), dtype=np.int64))
+            assert counts.sum() == len(SEEDS)*(stop_step-start_step)
             arrays[f"{model}__{mode}"] = counts
-            average = counts/10
+            average = counts/len(SEEDS)
             ax = axes[row, col]
             im = ax.imshow(np.ma.masked_where(average == 0, average), origin="lower", extent=(0, 100, 0, 100),
                            cmap=cmap, norm=LogNorm(vmin=.1, vmax=10), interpolation="nearest")
@@ -442,14 +446,15 @@ def heatmaps(runs):
                 ax.add_patch(Rectangle((0,48),100,5,fill=False,ec="#7d8990",ls=":",lw=.6))
             ax.scatter([75.5,25.5],[25.5,75.5],marker="x",s=40,c="#00d7ef",lw=1.3)
             ax.scatter([.5],[.5],marker="o",s=20,c="#45c183")
-            n = sum(runs[model,mode,s]["metric"]["reward"]>0 for s in SEEDS)
-            ax.set_title(f"{LABELS[model]} / {mode}\n{n}/10 seed có reward",fontsize=10)
+            n = sum(any(e["event"] == "target_hit" and start_step < e["step"] <= stop_step
+                        for e in runs[model,mode,s]["events"]) for s in SEEDS)
+            ax.set_title(f"{LABELS[model]} / {mode}\n{n}/10 seed có reward trong đoạn",fontsize=10)
             ax.set_xticks([0,50,100]);ax.set_yticks([0,50,100])
     cax = fig.add_axes([.9,.2,.02,.58])
     fig.colorbar(im,cax=cax,label="Lượt ghé ô trung bình mỗi seed (log, bão hòa ở 10)")
     fig.text(.035,.03,"Dấu ×: target. Chấm xanh: start. Drift chỉ vẽ đường viền vách vì vị trí cửa thay đổi theo thời gian.",fontsize=9)
-    np.savez_compressed(OUT/"pooled_heatmaps_150k.npz",**arrays)
-    save(fig,"all_10_seeds_heatmaps_150k.png")
+    np.savez_compressed(OUT/f"pooled_heatmaps_{suffix}.npz",start_step=start_step,stop_step=stop_step,**arrays)
+    save(fig,f"all_10_seeds_heatmaps_{suffix}.png")
 
 
 def spread(ax, runs, field, multiplier=1):
