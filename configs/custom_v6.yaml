@@ -1,8 +1,13 @@
 defaults:
   - custom_v5
   - override env: maze_custom_v6
+  - override variant: sac
   - _self_
 
-output_dir: results/maze_custom_v6
+training:
+  action_processing_method: tanh
+  action_processing_version: 1
+
+output_dir: results/maze_custom_v6/reset_${env.episode_length}
 wandb_cfg:
-  group: maze_custom_v6_${mode.name}
+  group: maze_custom_v6_reset_${env.episode_length}_${mode.name}

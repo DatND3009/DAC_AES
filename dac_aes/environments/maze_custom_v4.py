@@ -118,11 +118,14 @@ class MazeCustomV4(gym.Env):
         return CollisionActionProjection(self._masks[0], self._masks if self.door_drift else None,
                                          self.wall_backoff)
 
+    def _in_passage(self):
+        return self.room_at(self.position) is None
+
     def prepare_step(self):
         if self._prepared_at == self.steps:
             return self.position.copy(), self.phase
         if self.next_drift_at is not None and self.steps >= self.next_drift_at:
-            if self.room_at(self.position) is None:
+            if self._in_passage():
                 if not self._deferred:
                     self._events.append({"event": "door_change_deferred", "phase": self.phase,
                                          "scheduled_step": self.next_drift_at + 1,
@@ -152,10 +155,13 @@ class MazeCustomV4(gym.Env):
         if (y <= 58 if upper else y >= 43):
             self._search.setdefault((room, room ^ 2), set()).add(int(np.floor(x)))
 
+    def _advance_action(self,action):
+        return self.position + np.asarray(action,dtype=np.float64)
+
     def step(self, action):
         self.prepare_step()
         previous_cell = np.floor(self.position).astype(int)
-        self.position = self.position + np.asarray(action, dtype=np.float64)
+        self.position = self._advance_action(action)
         self.steps += 1
         self._prepared_at = None
         cell = np.clip(np.floor(self.position).astype(int), 0, 99)

@@ -3,11 +3,11 @@ from .maze_custom_v4 import MazeCustomV4
 
 class MazeCustomV5(MazeCustomV4):
     layout = "maze_custom_v5"
-    EPISODE_LENGTH = 5000
+    EPISODE_LENGTHS=(5000,10000)
 
     def __init__(self, *, episode_length=5000, **kwargs):
-        if episode_length != self.EPISODE_LENGTH:
-            raise ValueError(f"{self.layout} resets after {self.EPISODE_LENGTH} steps without a target hit")
+        if episode_length not in self.EPISODE_LENGTHS:
+            raise ValueError(f"{self.layout} supports episode_length in {self.EPISODE_LENGTHS}")
         self.episode_length = int(episode_length)
         super().__init__(episode_length=None, **kwargs)
 

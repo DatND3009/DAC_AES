@@ -3,4 +3,5 @@ defaults:
   - _self_
 
 _target_: dac_aes.environments.MazeCustomV6
-episode_length: 10000
+protocol_revision: 2
+episode_length: 1000

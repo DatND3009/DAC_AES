@@ -3,6 +3,6 @@ defaults:
   - override env: maze_custom_v5
   - _self_
 
-output_dir: results/maze_custom_v5
+output_dir: results/maze_custom_v5/reset_${env.episode_length}
 wandb_cfg:
-  group: maze_custom_v5_${mode.name}
+  group: maze_custom_v5_reset_${env.episode_length}_${mode.name}

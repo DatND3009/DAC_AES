@@ -63,7 +63,7 @@ def train_environment(cfg, output, run):
         agent.configure_environment(env)
     replay = ReplayBuffer(tr.buffer_size, cfg.seed, device, observation_dim, action_dim,
                           coordinate_dtype=getattr(env, 'coordinate_dtype', np.float32),
-                          store_action_phase=hasattr(env, 'prepare_step'))
+                          store_action_phase=hasattr(agent, 'set_action_phase') and hasattr(env, 'prepare_step'))
     coverage = Coverage(env, tr.total_steps)
 
     output.mkdir(parents=True, exist_ok=False)
@@ -95,6 +95,12 @@ def train_environment(cfg, output, run):
             'coordinate_dtype': 'float64'}
         metadata['action_processing']['numerics_version'] = tr.action_processing_version
         metadata['action_processing']['replay_geometry'] = 'layout_at_collection' if env.door_drift else 'static'
+    elif getattr(env,'layout',None)=='maze_custom_v6':
+        metadata['action_processing']={
+            'method':'tanh_legacy_gridmap','proposal':'diagonal_gaussian',
+            'log_prob':'tanh_change_of_variables','replay_action':'tanh',
+            'loss_action':'tanh','execution':'original_gridmap_try_move',
+            'coordinate_dtype':'float64'}
     if run is not None:
         metadata["wandb_run_id"] = run.id
     (output / "run.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
@@ -121,8 +127,9 @@ def train_environment(cfg, output, run):
             action_context = ()
             if hasattr(env, 'prepare_step'):
                 state, phase = env.prepare_step()
-                agent.set_action_phase(phase)
-                action_context = (phase,)
+                if hasattr(agent, 'set_action_phase'):
+                    agent.set_action_phase(phase)
+                    action_context = (phase,)
             # The upstream maze exposes raw (x, y); no extra rescaling is applied.
             action = env.action_space.sample() if step <= tr.learning_starts else agent.action(state)
             if step <= tr.learning_starts and hasattr(agent, 'process_action'):
