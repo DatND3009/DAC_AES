@@ -126,7 +126,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 1000,
-      "session": 2
+      "session": 1
     },
     {
       "run_id": "maze_644",
@@ -139,7 +139,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 1000,
-      "session": 2
+      "session": 1
     },
     {
       "run_id": "maze_645",
@@ -152,7 +152,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 1000,
-      "session": 3
+      "session": 2
     },
     {
       "run_id": "maze_646",
@@ -165,7 +165,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 1000,
-      "session": 3
+      "session": 2
     },
     {
       "run_id": "maze_647",
@@ -178,7 +178,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 1000,
-      "session": 4
+      "session": 2
     },
     {
       "run_id": "maze_648",
@@ -191,7 +191,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 1000,
-      "session": 4
+      "session": 2
     },
     {
       "run_id": "maze_649",
@@ -204,7 +204,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 1000,
-      "session": 5
+      "session": 3
     },
     {
       "run_id": "maze_650",
@@ -217,7 +217,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 1000,
-      "session": 5
+      "session": 3
     },
     {
       "run_id": "maze_651",
@@ -230,7 +230,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 1000,
-      "session": 6
+      "session": 3
     },
     {
       "run_id": "maze_652",
@@ -243,7 +243,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 1000,
-      "session": 6
+      "session": 3
     },
     {
       "run_id": "maze_653",
@@ -256,7 +256,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 1000,
-      "session": 7
+      "session": 4
     },
     {
       "run_id": "maze_654",
@@ -269,7 +269,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 1000,
-      "session": 7
+      "session": 4
     },
     {
       "run_id": "maze_655",
@@ -282,7 +282,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 1000,
-      "session": 8
+      "session": 4
     },
     {
       "run_id": "maze_656",
@@ -295,7 +295,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 1000,
-      "session": 8
+      "session": 4
     },
     {
       "run_id": "maze_657",
@@ -308,7 +308,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 1000,
-      "session": 9
+      "session": 5
     },
     {
       "run_id": "maze_658",
@@ -321,7 +321,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 1000,
-      "session": 9
+      "session": 5
     },
     {
       "run_id": "maze_659",
@@ -334,7 +334,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 1000,
-      "session": 10
+      "session": 5
     },
     {
       "run_id": "maze_660",
@@ -347,7 +347,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 1000,
-      "session": 10
+      "session": 5
     },
     {
       "run_id": "maze_661",
@@ -360,7 +360,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 1000,
-      "session": 11
+      "session": 6
     },
     {
       "run_id": "maze_662",
@@ -373,7 +373,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 1000,
-      "session": 11
+      "session": 6
     },
     {
       "run_id": "maze_663",
@@ -386,7 +386,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 1000,
-      "session": 12
+      "session": 6
     },
     {
       "run_id": "maze_664",
@@ -399,7 +399,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 1000,
-      "session": 12
+      "session": 6
     },
     {
       "run_id": "maze_665",
@@ -412,7 +412,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 1000,
-      "session": 13
+      "session": 7
     },
     {
       "run_id": "maze_666",
@@ -425,7 +425,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 1000,
-      "session": 13
+      "session": 7
     },
     {
       "run_id": "maze_667",
@@ -438,7 +438,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 1000,
-      "session": 14
+      "session": 7
     },
     {
       "run_id": "maze_668",
@@ -451,7 +451,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 1000,
-      "session": 14
+      "session": 7
     },
     {
       "run_id": "maze_669",
@@ -464,7 +464,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 1000,
-      "session": 15
+      "session": 8
     },
     {
       "run_id": "maze_670",
@@ -477,7 +477,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 1000,
-      "session": 15
+      "session": 8
     },
     {
       "run_id": "maze_671",
@@ -490,7 +490,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 1000,
-      "session": 16
+      "session": 8
     },
     {
       "run_id": "maze_672",
@@ -503,7 +503,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 1000,
-      "session": 16
+      "session": 8
     },
     {
       "run_id": "maze_673",
@@ -516,7 +516,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 1000,
-      "session": 17
+      "session": 9
     },
     {
       "run_id": "maze_674",
@@ -529,7 +529,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 1000,
-      "session": 17
+      "session": 9
     },
     {
       "run_id": "maze_675",
@@ -542,7 +542,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 1000,
-      "session": 18
+      "session": 9
     },
     {
       "run_id": "maze_676",
@@ -555,7 +555,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 1000,
-      "session": 18
+      "session": 9
     },
     {
       "run_id": "maze_677",
@@ -568,7 +568,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 1000,
-      "session": 19
+      "session": 10
     },
     {
       "run_id": "maze_678",
@@ -581,7 +581,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 1000,
-      "session": 19
+      "session": 10
     },
     {
       "run_id": "maze_679",
@@ -594,7 +594,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 1000,
-      "session": 20
+      "session": 10
     },
     {
       "run_id": "maze_680",
@@ -607,7 +607,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 1000,
-      "session": 20
+      "session": 10
     },
     {
       "run_id": "maze_681",
@@ -620,7 +620,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 5000,
-      "session": 21
+      "session": 11
     },
     {
       "run_id": "maze_682",
@@ -633,7 +633,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 5000,
-      "session": 21
+      "session": 11
     },
     {
       "run_id": "maze_683",
@@ -646,7 +646,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 5000,
-      "session": 22
+      "session": 11
     },
     {
       "run_id": "maze_684",
@@ -659,7 +659,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 5000,
-      "session": 22
+      "session": 11
     },
     {
       "run_id": "maze_685",
@@ -672,7 +672,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 5000,
-      "session": 23
+      "session": 12
     },
     {
       "run_id": "maze_686",
@@ -685,7 +685,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 5000,
-      "session": 23
+      "session": 12
     },
     {
       "run_id": "maze_687",
@@ -698,7 +698,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 5000,
-      "session": 24
+      "session": 12
     },
     {
       "run_id": "maze_688",
@@ -711,7 +711,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 5000,
-      "session": 24
+      "session": 12
     },
     {
       "run_id": "maze_689",
@@ -724,7 +724,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 5000,
-      "session": 25
+      "session": 13
     },
     {
       "run_id": "maze_690",
@@ -737,7 +737,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 5000,
-      "session": 25
+      "session": 13
     },
     {
       "run_id": "maze_691",
@@ -750,7 +750,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 5000,
-      "session": 26
+      "session": 13
     },
     {
       "run_id": "maze_692",
@@ -763,7 +763,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 5000,
-      "session": 26
+      "session": 13
     },
     {
       "run_id": "maze_693",
@@ -776,7 +776,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 5000,
-      "session": 27
+      "session": 14
     },
     {
       "run_id": "maze_694",
@@ -789,7 +789,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 5000,
-      "session": 27
+      "session": 14
     },
     {
       "run_id": "maze_695",
@@ -802,7 +802,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 5000,
-      "session": 28
+      "session": 14
     },
     {
       "run_id": "maze_696",
@@ -815,7 +815,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 5000,
-      "session": 28
+      "session": 14
     },
     {
       "run_id": "maze_697",
@@ -828,7 +828,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 5000,
-      "session": 29
+      "session": 15
     },
     {
       "run_id": "maze_698",
@@ -841,7 +841,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 5000,
-      "session": 29
+      "session": 15
     },
     {
       "run_id": "maze_699",
@@ -854,7 +854,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 5000,
-      "session": 30
+      "session": 15
     },
     {
       "run_id": "maze_700",
@@ -867,7 +867,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 5000,
-      "session": 30
+      "session": 15
     },
     {
       "run_id": "maze_701",
@@ -880,7 +880,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 5000,
-      "session": 31
+      "session": 16
     },
     {
       "run_id": "maze_702",
@@ -893,7 +893,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 5000,
-      "session": 31
+      "session": 16
     },
     {
       "run_id": "maze_703",
@@ -906,7 +906,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 5000,
-      "session": 32
+      "session": 16
     },
     {
       "run_id": "maze_704",
@@ -919,7 +919,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 5000,
-      "session": 32
+      "session": 16
     },
     {
       "run_id": "maze_705",
@@ -932,7 +932,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 5000,
-      "session": 33
+      "session": 17
     },
     {
       "run_id": "maze_706",
@@ -945,7 +945,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 5000,
-      "session": 33
+      "session": 17
     },
     {
       "run_id": "maze_707",
@@ -958,7 +958,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 5000,
-      "session": 34
+      "session": 17
     },
     {
       "run_id": "maze_708",
@@ -971,7 +971,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 5000,
-      "session": 34
+      "session": 17
     },
     {
       "run_id": "maze_709",
@@ -984,7 +984,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 5000,
-      "session": 35
+      "session": 18
     },
     {
       "run_id": "maze_710",
@@ -997,7 +997,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 5000,
-      "session": 35
+      "session": 18
     },
     {
       "run_id": "maze_711",
@@ -1010,7 +1010,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 5000,
-      "session": 36
+      "session": 18
     },
     {
       "run_id": "maze_712",
@@ -1023,7 +1023,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 5000,
-      "session": 36
+      "session": 18
     },
     {
       "run_id": "maze_713",
@@ -1036,7 +1036,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 5000,
-      "session": 37
+      "session": 19
     },
     {
       "run_id": "maze_714",
@@ -1049,7 +1049,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 5000,
-      "session": 37
+      "session": 19
     },
     {
       "run_id": "maze_715",
@@ -1062,7 +1062,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 5000,
-      "session": 38
+      "session": 19
     },
     {
       "run_id": "maze_716",
@@ -1075,7 +1075,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 5000,
-      "session": 38
+      "session": 19
     },
     {
       "run_id": "maze_717",
@@ -1088,7 +1088,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 5000,
-      "session": 39
+      "session": 20
     },
     {
       "run_id": "maze_718",
@@ -1101,7 +1101,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 5000,
-      "session": 39
+      "session": 20
     },
     {
       "run_id": "maze_719",
@@ -1114,7 +1114,7 @@
       "alpha": null,
       "beta": "auto",
       "episode_length": 5000,
-      "session": 40
+      "session": 20
     },
     {
       "run_id": "maze_720",
@@ -1127,7 +1127,7 @@
       "alpha": 0.5,
       "beta": 1,
       "episode_length": 5000,
-      "session": 40
+      "session": 20
     }
   ],
   "sessions": [
@@ -1135,398 +1135,218 @@
       "session": 1,
       "episode_length": 1000,
       "seed": 42,
-      "mode": "steady",
       "runs": [
         "maze_641",
-        "maze_642"
-      ]
-    },
-    {
-      "session": 2,
-      "episode_length": 1000,
-      "seed": 42,
-      "mode": "drift_fixed",
-      "runs": [
+        "maze_642",
         "maze_643",
         "maze_644"
       ]
     },
     {
-      "session": 3,
+      "session": 2,
       "episode_length": 1000,
       "seed": 43,
-      "mode": "steady",
       "runs": [
         "maze_645",
-        "maze_646"
-      ]
-    },
-    {
-      "session": 4,
-      "episode_length": 1000,
-      "seed": 43,
-      "mode": "drift_fixed",
-      "runs": [
+        "maze_646",
         "maze_647",
         "maze_648"
       ]
     },
     {
-      "session": 5,
+      "session": 3,
       "episode_length": 1000,
       "seed": 44,
-      "mode": "steady",
       "runs": [
         "maze_649",
-        "maze_650"
-      ]
-    },
-    {
-      "session": 6,
-      "episode_length": 1000,
-      "seed": 44,
-      "mode": "drift_fixed",
-      "runs": [
+        "maze_650",
         "maze_651",
         "maze_652"
       ]
     },
     {
-      "session": 7,
+      "session": 4,
       "episode_length": 1000,
       "seed": 45,
-      "mode": "steady",
       "runs": [
         "maze_653",
-        "maze_654"
-      ]
-    },
-    {
-      "session": 8,
-      "episode_length": 1000,
-      "seed": 45,
-      "mode": "drift_fixed",
-      "runs": [
+        "maze_654",
         "maze_655",
         "maze_656"
       ]
     },
     {
-      "session": 9,
+      "session": 5,
       "episode_length": 1000,
       "seed": 46,
-      "mode": "steady",
       "runs": [
         "maze_657",
-        "maze_658"
-      ]
-    },
-    {
-      "session": 10,
-      "episode_length": 1000,
-      "seed": 46,
-      "mode": "drift_fixed",
-      "runs": [
+        "maze_658",
         "maze_659",
         "maze_660"
       ]
     },
     {
-      "session": 11,
+      "session": 6,
       "episode_length": 1000,
       "seed": 47,
-      "mode": "steady",
       "runs": [
         "maze_661",
-        "maze_662"
-      ]
-    },
-    {
-      "session": 12,
-      "episode_length": 1000,
-      "seed": 47,
-      "mode": "drift_fixed",
-      "runs": [
+        "maze_662",
         "maze_663",
         "maze_664"
       ]
     },
     {
-      "session": 13,
+      "session": 7,
       "episode_length": 1000,
       "seed": 48,
-      "mode": "steady",
       "runs": [
         "maze_665",
-        "maze_666"
-      ]
-    },
-    {
-      "session": 14,
-      "episode_length": 1000,
-      "seed": 48,
-      "mode": "drift_fixed",
-      "runs": [
+        "maze_666",
         "maze_667",
         "maze_668"
       ]
     },
     {
-      "session": 15,
+      "session": 8,
       "episode_length": 1000,
       "seed": 49,
-      "mode": "steady",
       "runs": [
         "maze_669",
-        "maze_670"
-      ]
-    },
-    {
-      "session": 16,
-      "episode_length": 1000,
-      "seed": 49,
-      "mode": "drift_fixed",
-      "runs": [
+        "maze_670",
         "maze_671",
         "maze_672"
       ]
     },
     {
-      "session": 17,
+      "session": 9,
       "episode_length": 1000,
       "seed": 50,
-      "mode": "steady",
       "runs": [
         "maze_673",
-        "maze_674"
-      ]
-    },
-    {
-      "session": 18,
-      "episode_length": 1000,
-      "seed": 50,
-      "mode": "drift_fixed",
-      "runs": [
+        "maze_674",
         "maze_675",
         "maze_676"
       ]
     },
     {
-      "session": 19,
+      "session": 10,
       "episode_length": 1000,
       "seed": 51,
-      "mode": "steady",
       "runs": [
         "maze_677",
-        "maze_678"
-      ]
-    },
-    {
-      "session": 20,
-      "episode_length": 1000,
-      "seed": 51,
-      "mode": "drift_fixed",
-      "runs": [
+        "maze_678",
         "maze_679",
         "maze_680"
       ]
     },
     {
-      "session": 21,
+      "session": 11,
       "episode_length": 5000,
       "seed": 42,
-      "mode": "steady",
       "runs": [
         "maze_681",
-        "maze_682"
-      ]
-    },
-    {
-      "session": 22,
-      "episode_length": 5000,
-      "seed": 42,
-      "mode": "drift_fixed",
-      "runs": [
+        "maze_682",
         "maze_683",
         "maze_684"
       ]
     },
     {
-      "session": 23,
+      "session": 12,
       "episode_length": 5000,
       "seed": 43,
-      "mode": "steady",
       "runs": [
         "maze_685",
-        "maze_686"
-      ]
-    },
-    {
-      "session": 24,
-      "episode_length": 5000,
-      "seed": 43,
-      "mode": "drift_fixed",
-      "runs": [
+        "maze_686",
         "maze_687",
         "maze_688"
       ]
     },
     {
-      "session": 25,
+      "session": 13,
       "episode_length": 5000,
       "seed": 44,
-      "mode": "steady",
       "runs": [
         "maze_689",
-        "maze_690"
-      ]
-    },
-    {
-      "session": 26,
-      "episode_length": 5000,
-      "seed": 44,
-      "mode": "drift_fixed",
-      "runs": [
+        "maze_690",
         "maze_691",
         "maze_692"
       ]
     },
     {
-      "session": 27,
+      "session": 14,
       "episode_length": 5000,
       "seed": 45,
-      "mode": "steady",
       "runs": [
         "maze_693",
-        "maze_694"
-      ]
-    },
-    {
-      "session": 28,
-      "episode_length": 5000,
-      "seed": 45,
-      "mode": "drift_fixed",
-      "runs": [
+        "maze_694",
         "maze_695",
         "maze_696"
       ]
     },
     {
-      "session": 29,
+      "session": 15,
       "episode_length": 5000,
       "seed": 46,
-      "mode": "steady",
       "runs": [
         "maze_697",
-        "maze_698"
-      ]
-    },
-    {
-      "session": 30,
-      "episode_length": 5000,
-      "seed": 46,
-      "mode": "drift_fixed",
-      "runs": [
+        "maze_698",
         "maze_699",
         "maze_700"
       ]
     },
     {
-      "session": 31,
+      "session": 16,
       "episode_length": 5000,
       "seed": 47,
-      "mode": "steady",
       "runs": [
         "maze_701",
-        "maze_702"
-      ]
-    },
-    {
-      "session": 32,
-      "episode_length": 5000,
-      "seed": 47,
-      "mode": "drift_fixed",
-      "runs": [
+        "maze_702",
         "maze_703",
         "maze_704"
       ]
     },
     {
-      "session": 33,
+      "session": 17,
       "episode_length": 5000,
       "seed": 48,
-      "mode": "steady",
       "runs": [
         "maze_705",
-        "maze_706"
-      ]
-    },
-    {
-      "session": 34,
-      "episode_length": 5000,
-      "seed": 48,
-      "mode": "drift_fixed",
-      "runs": [
+        "maze_706",
         "maze_707",
         "maze_708"
       ]
     },
     {
-      "session": 35,
+      "session": 18,
       "episode_length": 5000,
       "seed": 49,
-      "mode": "steady",
       "runs": [
         "maze_709",
-        "maze_710"
-      ]
-    },
-    {
-      "session": 36,
-      "episode_length": 5000,
-      "seed": 49,
-      "mode": "drift_fixed",
-      "runs": [
+        "maze_710",
         "maze_711",
         "maze_712"
       ]
     },
     {
-      "session": 37,
+      "session": 19,
       "episode_length": 5000,
       "seed": 50,
-      "mode": "steady",
       "runs": [
         "maze_713",
-        "maze_714"
-      ]
-    },
-    {
-      "session": 38,
-      "episode_length": 5000,
-      "seed": 50,
-      "mode": "drift_fixed",
-      "runs": [
+        "maze_714",
         "maze_715",
         "maze_716"
       ]
     },
     {
-      "session": 39,
+      "session": 20,
       "episode_length": 5000,
       "seed": 51,
-      "mode": "steady",
       "runs": [
         "maze_717",
-        "maze_718"
-      ]
-    },
-    {
-      "session": 40,
-      "episode_length": 5000,
-      "seed": 51,
-      "mode": "drift_fixed",
-      "runs": [
+        "maze_718",
         "maze_719",
         "maze_720"
       ]

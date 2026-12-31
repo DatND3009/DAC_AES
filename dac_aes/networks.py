@@ -58,8 +58,10 @@ class Actor(nn.Module):
         return raw.tanh(), self.squashed_log_prob(distribution, raw)
 
     def log_prob(self, state, action):
+        distribution = self.distribution(state)
+        action = action.to(distribution.loc.dtype)
         raw = torch.atanh(action.clamp(-1 + 1e-6, 1 - 1e-6))
-        return self.squashed_log_prob(self.distribution(state), raw)
+        return self.squashed_log_prob(distribution, raw)
 
 
 class SAC2018Actor(Actor):
@@ -81,5 +83,7 @@ class DACActor(Actor):
 
     def log_prob(self, state, action):
         # Upstream shrinks replay actions before applying atanh.
+        distribution = self.distribution(state)
+        action = action.to(distribution.loc.dtype)
         raw = torch.atanh(action - action.sign() * 1e-3)
-        return self.squashed_log_prob(self.distribution(state), raw)
+        return self.squashed_log_prob(distribution, raw)
