@@ -1,0 +1,8 @@
+defaults:
+  - custom_v5
+  - override env: maze_custom_v6
+  - _self_
+
+output_dir: results/maze_custom_v6
+wandb_cfg:
+  group: maze_custom_v6_${mode.name}

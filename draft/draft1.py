@@ -33,6 +33,7 @@ def get_api():
 
 
 ROOT = Path(__file__).resolve().parents[1]
+PROTOCOL = "maze_custom_v4"
 CACHE = ROOT / "results/wandb_cache/maze_custom_v4"
 OUT = ROOT / "reports/maze_custom_v4"
 MODELS = ("sac", "dac")
@@ -52,9 +53,9 @@ def matches(config, spec):
     e, m, v, tr = (config.get(k, {}) for k in ("env", "mode", "variant", "training"))
     return (config.get("seed") == spec["seed"] and m.get("name") == spec["mode"]
             and v.get("name") == spec["model"] and tr.get("total_steps") == 150000
-            and e.get("_target_", "").endswith(".MazeCustomV4") and e.get("protocol_revision") == 1
+            and e.get("_target_", "").endswith(".MazeCustomV5" if PROTOCOL == "maze_custom_v5" else ".MazeCustomV4") and e.get("protocol_revision") == 1
             and e.get("door_drift") == spec["door_drift"] and e.get("target_mode") == "fixed"
-            and e.get("fixed_targets") == [[75, 25], [25, 75]] and e.get("episode_length") is None
+            and e.get("fixed_targets") == [[75, 25], [25, 75]] and e.get("episode_length") == (5000 if PROTOCOL == "maze_custom_v5" else None)
             and e.get("drift_interval") == [400, 800] and e.get("door_min_jump") == 14
             and e.get("door_history") == 3 and e.get("wall_backoff") == 1e-4
             and tr.get("action_processing_method") == "salpha" and tr.get("action_processing_version") == 7
@@ -121,7 +122,7 @@ def fetch(manifest, refresh=False, offline=False):
     for spec in manifest["runs"]:
         candidates = [r for r in indexed.get(spec["run_id"], []) if r["state"] == "finished"
                       and r["step"] == 150000 and matches(r["config"], spec)
-                      and r["group"] == f"maze_custom_v4_{spec['mode']}"]
+                      and r["group"] == f"{PROTOCOL}_{spec['mode']}"]
         if len(candidates) != 1:
             raise ValueError(f"{spec['run_id']}: expected one complete matching run, found {len(candidates)}")
         selected[spec["run_id"]] = candidates[0]
@@ -176,10 +177,28 @@ def load_and_validate(spec, record):
     assert cumulative[-1] == summary["visited_cells"] == record["coverage"]
     hits = [e for e in events if e["event"] == "target_hit"]
     hit_steps = np.array([e["step"] for e in hits], dtype=int)
-    assert len(hits) == summary["total_reward"] == record["reward"] == summary["completed_episodes"]
+    assert len(hits) == summary["total_reward"] == record["reward"]
     assert np.array_equal(np.searchsorted(hit_steps, steps, side="right"), [r["total_reward"] for r in logs])
-    assert len([e for e in episodes if e["event"] == "end"]) == len(hits)
-    assert all(e["episode_return"] == 1 for e in episodes if e["event"] == "end")
+    ends = [e for e in episodes if e["event"] == "end"]
+    reset_steps = np.array([e["step"] for e in ends], dtype=int)
+    assert len(ends) == summary["completed_episodes"]
+    if PROTOCOL == "maze_custom_v5":
+        timeouts = [e for e in events if e["event"] == "episode_timeout"]
+        assert len(ends) == len(hits)+len(timeouts)
+        assert np.array_equal(reset_steps, np.sort(np.r_[hit_steps,[e["step"] for e in timeouts]]))
+        previous = 0
+        for end in ends:
+            assert end["length"] == end["step"]-previous and 1 <= end["length"] <= 5000
+            assert end["episode_return"] == int(end["step"] in hit_steps)
+            if not end["episode_return"]:
+                assert end["length"] == 5000
+            previous = end["step"]
+        starts = [e["step"] for e in episodes if e["event"] == "start"]
+        assert starts == [0]+[int(t) for t in reset_steps if t < 150000]
+        assert all(e["episode_steps"] == 5000 for e in timeouts)
+    else:
+        assert len(ends) == len(hits)
+        assert all(e["episode_return"] == 1 for e in ends)
     assert episodes[0]["step"] == 0 and episodes[0]["target_cells"] == [[75, 25], [25, 75]]
     for hit in hits:
         assert cells[hit["step"] - 1] == (2575 if hit["target"] == 0 else 7525)
@@ -231,7 +250,7 @@ def load_and_validate(spec, record):
     actual_crossings = []
     for k in switched:
         prev, cur = int(valid[k - 1] + 1), int(valid[k] + 1)
-        if np.searchsorted(hit_steps, cur) > np.searchsorted(hit_steps, prev):
+        if np.searchsorted(reset_steps, cur) > np.searchsorted(reset_steps, prev):
             continue
         actual_crossings.append((cur, int(rooms[prev - 1]), int(rooms[cur - 1])))
     assert actual_crossings == [(e["step"], e["from_room"], e["to_room"]) for e in crossings]
@@ -264,7 +283,7 @@ def load_and_validate(spec, record):
     lengths = edges[1::2] - edges[::2]
     metric["first_gate"] = int(np.flatnonzero(gate)[0]+1) if gate.any() else None
     metric["max_gate_bout_before_passage"] = int(lengths.max()) if len(lengths) else 0
-    doc = {"cache_version": 3, "protocol": "maze_custom_v4", **record, **spec,
+    doc = {"cache_version": 4, "protocol": PROTOCOL, **record, **spec,
            "history": [{"step": r["step"], "reward": r["total_reward"], "coverage": r["visited_cells"],
                         "phase_cells": r["phase_cells"]} for r in logs]}
     (CACHE / f"{spec['run_id']}.json").write_text(json.dumps(doc, ensure_ascii=False, allow_nan=False)+"\n", encoding="utf-8")
@@ -325,7 +344,7 @@ def style(ax):
 def learning_curves(runs):
     fig, axes = plt.subplots(2, 2, figsize=(13, 8), sharex=True, sharey="row")
     fig.subplots_adjust(left=.085, right=.98, top=.85, bottom=.12, hspace=.31, wspace=.17)
-    fig.suptitle("Maze v4 / Reward và khám phá, mean ± SD của 10 seed", fontsize=17, weight="bold", x=.035, ha="left", y=.97)
+    fig.suptitle(f"Maze {PROTOCOL.rsplit('_',1)[-1]} / Reward và khám phá, mean ± SD của 10 seed", fontsize=17, weight="bold", x=.035, ha="left", y=.97)
     maxima = [0., 0.]
     for col, mode in enumerate(MODES):
         for model in MODELS:
@@ -423,7 +442,7 @@ def heatmaps(runs, start_step=145000, stop_step=150000):
     suffix = f"{start_step//1000}k_{stop_step//1000}k"
     fig, axes = plt.subplots(2, 2, figsize=(10, 10))
     fig.subplots_adjust(left=.065, right=.87, top=.89, bottom=.09, hspace=.23, wspace=.15)
-    fig.suptitle(f"Maze v4 / Heatmap {start_step//1000}k–{stop_step//1000}k, đủ 10 seed mỗi nhóm", x=.035, y=.97, ha="left", fontsize=15, weight="bold")
+    fig.suptitle(f"Maze {PROTOCOL.rsplit('_',1)[-1]} / Heatmap {start_step//1000}k–{stop_step//1000}k, đủ 10 seed mỗi nhóm", x=.035, y=.97, ha="left", fontsize=15, weight="bold")
     arrays = {}
     cmap = plt.get_cmap("hot").copy()
     cmap.set_bad("#050505")
@@ -524,17 +543,40 @@ def make_plots(runs):
 
 
 def main():
+    global PROTOCOL, CACHE, OUT
     sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser()
     parser.add_argument("--refresh", action="store_true")
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--fetch-only", action="store_true")
     parser.add_argument("--validate-only", action="store_true")
+    parser.add_argument("--protocol", choices=("maze_custom_v4", "maze_custom_v5"), default="maze_custom_v4")
+    parser.add_argument("--basic", action="store_true")
     args = parser.parse_args()
-    manifest = json.loads((ROOT / "experiments/maze_custom_v4.json").read_text(encoding="utf-8"))
+    PROTOCOL = args.protocol
+    CACHE = ROOT / "results/wandb_cache" / PROTOCOL
+    OUT = ROOT / "reports" / PROTOCOL
+    manifest = json.loads((ROOT / f"experiments/{PROTOCOL}.json").read_text(encoding="utf-8"))
     records = fetch(manifest, args.refresh, args.offline)
-    print("PASS 40 unique finished runs match the v4 manifest", flush=True)
+    print(f"PASS 40 unique finished runs match the {PROTOCOL} manifest", flush=True)
     if args.fetch_only:
+        return
+    if args.basic or PROTOCOL == "maze_custom_v5":
+        runs = {(s["model"],s["mode"],s["seed"]): load_and_validate(s,records[s["run_id"]])
+                for s in manifest["runs"]}
+        print("PASS 40 complete histories: reward, episode resets, unique visits and drift geometry",flush=True)
+        if not args.validate_only:
+            OUT.mkdir(parents=True,exist_ok=True)
+            plt.rcParams.update({"font.family":"DejaVu Sans","font.size":10})
+            learning_curves(runs)
+            for start in (0,130000,145000):
+                heatmaps(runs,start_step=start)
+        for model in MODELS:
+            for mode in MODES:
+                group=[runs[model,mode,s]["metric"] for s in SEEDS]
+                print("GROUP",model,mode,"reward_seeds",sum(r["reward"]>0 for r in group),
+                      "reward_mean",np.mean([r["reward"] for r in group]),
+                      "cells_mean",np.mean([r["coverage"] for r in group]),flush=True)
         return
     analyse(manifest, records, plot=not args.validate_only)
 

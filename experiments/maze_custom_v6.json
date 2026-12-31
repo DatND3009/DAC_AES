@@ -1,0 +1,672 @@
+{
+  "protocol": "maze_custom_v6",
+  "protocol_revision": 1,
+  "description": "Maze v5 with the episode limit increased to 10000 steps since the last reset; target hits still reset immediately.",
+  "models": [
+    "sac",
+    "dac"
+  ],
+  "modes": [
+    "steady",
+    "drift_fixed"
+  ],
+  "seeds": [
+    42,
+    43,
+    44,
+    45,
+    46,
+    47,
+    48,
+    49,
+    50,
+    51
+  ],
+  "total_steps": 150000,
+  "episode_length": 10000,
+  "target_rooms": [
+    1,
+    2
+  ],
+  "fixed_targets": [
+    [
+      75,
+      25
+    ],
+    [
+      25,
+      75
+    ]
+  ],
+  "reset_position": [
+    0.5,
+    0.5
+  ],
+  "episode_end": "first_target_hit_or_10000_steps_since_reset",
+  "door_width": 6,
+  "door_slot_starts": [
+    3,
+    10,
+    17,
+    24,
+    31,
+    38
+  ],
+  "upper_slot_offset": 53,
+  "initial_door_openings": {
+    "vertical": [
+      [
+        17,
+        23
+      ],
+      [
+        77,
+        83
+      ]
+    ],
+    "horizontal": [
+      [
+        17,
+        23
+      ],
+      [
+        77,
+        83
+      ]
+    ]
+  },
+  "drift_interval": [
+    400,
+    800
+  ],
+  "door_min_jump": 14,
+  "door_history": 3,
+  "drift_deferral": "Postpone the entire layout change while agent is inside a passage; next interval starts at actual change.",
+  "action_processing": "SAlpha, existing numerics version 7; processed action used in replay and losses",
+  "output_dir": "results/maze_custom_v6",
+  "wandb_group": "maze_custom_v6_<mode>",
+  "sessions": [
+    {
+      "session": 1,
+      "seed": 42,
+      "runs": [
+        "maze_601",
+        "maze_602",
+        "maze_603",
+        "maze_604"
+      ]
+    },
+    {
+      "session": 2,
+      "seed": 43,
+      "runs": [
+        "maze_605",
+        "maze_606",
+        "maze_607",
+        "maze_608"
+      ]
+    },
+    {
+      "session": 3,
+      "seed": 44,
+      "runs": [
+        "maze_609",
+        "maze_610",
+        "maze_611",
+        "maze_612"
+      ]
+    },
+    {
+      "session": 4,
+      "seed": 45,
+      "runs": [
+        "maze_613",
+        "maze_614",
+        "maze_615",
+        "maze_616"
+      ]
+    },
+    {
+      "session": 5,
+      "seed": 46,
+      "runs": [
+        "maze_617",
+        "maze_618",
+        "maze_619",
+        "maze_620"
+      ]
+    },
+    {
+      "session": 6,
+      "seed": 47,
+      "runs": [
+        "maze_621",
+        "maze_622",
+        "maze_623",
+        "maze_624"
+      ]
+    },
+    {
+      "session": 7,
+      "seed": 48,
+      "runs": [
+        "maze_625",
+        "maze_626",
+        "maze_627",
+        "maze_628"
+      ]
+    },
+    {
+      "session": 8,
+      "seed": 49,
+      "runs": [
+        "maze_629",
+        "maze_630",
+        "maze_631",
+        "maze_632"
+      ]
+    },
+    {
+      "session": 9,
+      "seed": 50,
+      "runs": [
+        "maze_633",
+        "maze_634",
+        "maze_635",
+        "maze_636"
+      ]
+    },
+    {
+      "session": 10,
+      "seed": 51,
+      "runs": [
+        "maze_637",
+        "maze_638",
+        "maze_639",
+        "maze_640"
+      ]
+    }
+  ],
+  "runs": [
+    {
+      "run_id": "maze_601",
+      "model": "sac",
+      "mode": "steady",
+      "seed": 42,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": false,
+      "alpha": null,
+      "beta": "auto",
+      "session": 1
+    },
+    {
+      "run_id": "maze_602",
+      "model": "dac",
+      "mode": "steady",
+      "seed": 42,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": false,
+      "alpha": 0.5,
+      "beta": 1,
+      "session": 1
+    },
+    {
+      "run_id": "maze_603",
+      "model": "sac",
+      "mode": "drift_fixed",
+      "seed": 42,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": true,
+      "alpha": null,
+      "beta": "auto",
+      "session": 1
+    },
+    {
+      "run_id": "maze_604",
+      "model": "dac",
+      "mode": "drift_fixed",
+      "seed": 42,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": true,
+      "alpha": 0.5,
+      "beta": 1,
+      "session": 1
+    },
+    {
+      "run_id": "maze_605",
+      "model": "sac",
+      "mode": "steady",
+      "seed": 43,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": false,
+      "alpha": null,
+      "beta": "auto",
+      "session": 2
+    },
+    {
+      "run_id": "maze_606",
+      "model": "dac",
+      "mode": "steady",
+      "seed": 43,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": false,
+      "alpha": 0.5,
+      "beta": 1,
+      "session": 2
+    },
+    {
+      "run_id": "maze_607",
+      "model": "sac",
+      "mode": "drift_fixed",
+      "seed": 43,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": true,
+      "alpha": null,
+      "beta": "auto",
+      "session": 2
+    },
+    {
+      "run_id": "maze_608",
+      "model": "dac",
+      "mode": "drift_fixed",
+      "seed": 43,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": true,
+      "alpha": 0.5,
+      "beta": 1,
+      "session": 2
+    },
+    {
+      "run_id": "maze_609",
+      "model": "sac",
+      "mode": "steady",
+      "seed": 44,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": false,
+      "alpha": null,
+      "beta": "auto",
+      "session": 3
+    },
+    {
+      "run_id": "maze_610",
+      "model": "dac",
+      "mode": "steady",
+      "seed": 44,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": false,
+      "alpha": 0.5,
+      "beta": 1,
+      "session": 3
+    },
+    {
+      "run_id": "maze_611",
+      "model": "sac",
+      "mode": "drift_fixed",
+      "seed": 44,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": true,
+      "alpha": null,
+      "beta": "auto",
+      "session": 3
+    },
+    {
+      "run_id": "maze_612",
+      "model": "dac",
+      "mode": "drift_fixed",
+      "seed": 44,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": true,
+      "alpha": 0.5,
+      "beta": 1,
+      "session": 3
+    },
+    {
+      "run_id": "maze_613",
+      "model": "sac",
+      "mode": "steady",
+      "seed": 45,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": false,
+      "alpha": null,
+      "beta": "auto",
+      "session": 4
+    },
+    {
+      "run_id": "maze_614",
+      "model": "dac",
+      "mode": "steady",
+      "seed": 45,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": false,
+      "alpha": 0.5,
+      "beta": 1,
+      "session": 4
+    },
+    {
+      "run_id": "maze_615",
+      "model": "sac",
+      "mode": "drift_fixed",
+      "seed": 45,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": true,
+      "alpha": null,
+      "beta": "auto",
+      "session": 4
+    },
+    {
+      "run_id": "maze_616",
+      "model": "dac",
+      "mode": "drift_fixed",
+      "seed": 45,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": true,
+      "alpha": 0.5,
+      "beta": 1,
+      "session": 4
+    },
+    {
+      "run_id": "maze_617",
+      "model": "sac",
+      "mode": "steady",
+      "seed": 46,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": false,
+      "alpha": null,
+      "beta": "auto",
+      "session": 5
+    },
+    {
+      "run_id": "maze_618",
+      "model": "dac",
+      "mode": "steady",
+      "seed": 46,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": false,
+      "alpha": 0.5,
+      "beta": 1,
+      "session": 5
+    },
+    {
+      "run_id": "maze_619",
+      "model": "sac",
+      "mode": "drift_fixed",
+      "seed": 46,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": true,
+      "alpha": null,
+      "beta": "auto",
+      "session": 5
+    },
+    {
+      "run_id": "maze_620",
+      "model": "dac",
+      "mode": "drift_fixed",
+      "seed": 46,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": true,
+      "alpha": 0.5,
+      "beta": 1,
+      "session": 5
+    },
+    {
+      "run_id": "maze_621",
+      "model": "sac",
+      "mode": "steady",
+      "seed": 47,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": false,
+      "alpha": null,
+      "beta": "auto",
+      "session": 6
+    },
+    {
+      "run_id": "maze_622",
+      "model": "dac",
+      "mode": "steady",
+      "seed": 47,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": false,
+      "alpha": 0.5,
+      "beta": 1,
+      "session": 6
+    },
+    {
+      "run_id": "maze_623",
+      "model": "sac",
+      "mode": "drift_fixed",
+      "seed": 47,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": true,
+      "alpha": null,
+      "beta": "auto",
+      "session": 6
+    },
+    {
+      "run_id": "maze_624",
+      "model": "dac",
+      "mode": "drift_fixed",
+      "seed": 47,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": true,
+      "alpha": 0.5,
+      "beta": 1,
+      "session": 6
+    },
+    {
+      "run_id": "maze_625",
+      "model": "sac",
+      "mode": "steady",
+      "seed": 48,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": false,
+      "alpha": null,
+      "beta": "auto",
+      "session": 7
+    },
+    {
+      "run_id": "maze_626",
+      "model": "dac",
+      "mode": "steady",
+      "seed": 48,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": false,
+      "alpha": 0.5,
+      "beta": 1,
+      "session": 7
+    },
+    {
+      "run_id": "maze_627",
+      "model": "sac",
+      "mode": "drift_fixed",
+      "seed": 48,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": true,
+      "alpha": null,
+      "beta": "auto",
+      "session": 7
+    },
+    {
+      "run_id": "maze_628",
+      "model": "dac",
+      "mode": "drift_fixed",
+      "seed": 48,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": true,
+      "alpha": 0.5,
+      "beta": 1,
+      "session": 7
+    },
+    {
+      "run_id": "maze_629",
+      "model": "sac",
+      "mode": "steady",
+      "seed": 49,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": false,
+      "alpha": null,
+      "beta": "auto",
+      "session": 8
+    },
+    {
+      "run_id": "maze_630",
+      "model": "dac",
+      "mode": "steady",
+      "seed": 49,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": false,
+      "alpha": 0.5,
+      "beta": 1,
+      "session": 8
+    },
+    {
+      "run_id": "maze_631",
+      "model": "sac",
+      "mode": "drift_fixed",
+      "seed": 49,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": true,
+      "alpha": null,
+      "beta": "auto",
+      "session": 8
+    },
+    {
+      "run_id": "maze_632",
+      "model": "dac",
+      "mode": "drift_fixed",
+      "seed": 49,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": true,
+      "alpha": 0.5,
+      "beta": 1,
+      "session": 8
+    },
+    {
+      "run_id": "maze_633",
+      "model": "sac",
+      "mode": "steady",
+      "seed": 50,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": false,
+      "alpha": null,
+      "beta": "auto",
+      "session": 9
+    },
+    {
+      "run_id": "maze_634",
+      "model": "dac",
+      "mode": "steady",
+      "seed": 50,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": false,
+      "alpha": 0.5,
+      "beta": 1,
+      "session": 9
+    },
+    {
+      "run_id": "maze_635",
+      "model": "sac",
+      "mode": "drift_fixed",
+      "seed": 50,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": true,
+      "alpha": null,
+      "beta": "auto",
+      "session": 9
+    },
+    {
+      "run_id": "maze_636",
+      "model": "dac",
+      "mode": "drift_fixed",
+      "seed": 50,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": true,
+      "alpha": 0.5,
+      "beta": 1,
+      "session": 9
+    },
+    {
+      "run_id": "maze_637",
+      "model": "sac",
+      "mode": "steady",
+      "seed": 51,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": false,
+      "alpha": null,
+      "beta": "auto",
+      "session": 10
+    },
+    {
+      "run_id": "maze_638",
+      "model": "dac",
+      "mode": "steady",
+      "seed": 51,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": false,
+      "alpha": 0.5,
+      "beta": 1,
+      "session": 10
+    },
+    {
+      "run_id": "maze_639",
+      "model": "sac",
+      "mode": "drift_fixed",
+      "seed": 51,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": true,
+      "alpha": null,
+      "beta": "auto",
+      "session": 10
+    },
+    {
+      "run_id": "maze_640",
+      "model": "dac",
+      "mode": "drift_fixed",
+      "seed": 51,
+      "steps": 150000,
+      "target_mode": "fixed",
+      "door_drift": true,
+      "alpha": 0.5,
+      "beta": 1,
+      "session": 10
+    }
+  ]
+}
