@@ -6,7 +6,11 @@ from hydra.utils import get_class
 def _training_module(cfg):
     """Resolve the training script from the configured agent's inheritance chain."""
     agent_type = get_class(cfg.variant.agent._target_)
-    modules = {f"{__name__}.{name}" for name in ("sac", "sac_2018", "dac")}
+    modules = {
+        f"{__name__}.{name}"
+        for name in ("sac", "sac_2018", "dac", "dac_dynamic_alpha",
+                     "dac_dynamic_beta", "dac_dynamic_alpha_beta")
+    }
     for base in agent_type.__mro__:
         if base.__module__ in modules:
             return import_module(base.__module__)

@@ -2,4 +2,4 @@ defaults:
   - /variant/dac_dynamic_beta@_here_
   - _self_
 agent:
-  _target_: dac_aes.algorithms.dac.DACDynamicBetaRefine
+  _target_: dac_aes.algorithms.dac_dynamic_beta.DACDynamicBetaRefine

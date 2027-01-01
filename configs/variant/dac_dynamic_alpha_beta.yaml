@@ -1,6 +1,6 @@
 name: dac_dynamic_alpha_beta
 agent:
-  _target_: dac_aes.algorithms.dac.DACDynamicAlphaBeta
+  _target_: dac_aes.algorithms.dac_dynamic_alpha_beta.DACDynamicAlphaBeta
   config: ${training}
   temperature: 1.0
   target_entropy: -2.0  # Lower bound on the clipped policy/replay mixture entropy.
