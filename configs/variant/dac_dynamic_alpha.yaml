@@ -1,6 +1,6 @@
 name: dac_dynamic_alpha
 agent:
-  _target_: dac_aes.agents.DACDynamicAlpha
+  _target_: dac_aes.algorithms.dac.DACDynamicAlpha
   config: ${training}
   temperature: 1.0
   control_coefficient: -4.0

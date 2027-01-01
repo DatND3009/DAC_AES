@@ -3,6 +3,7 @@ import numpy as np
 
 class Coverage:
     def __init__(self, env, total_steps):
+        """Initialize cumulative and per-phase occupancy counters for grid environments."""
         self.enabled = hasattr(env, "WIDTH") and hasattr(env, "HEIGHT")
         self.phase_starts = [0]
         self.dynamic_phases = getattr(env, "dynamic_drift_schedule", False)
@@ -16,6 +17,7 @@ class Coverage:
                            else np.zeros((len(self.phase_starts), *self.shape), dtype=np.int64))
 
     def record(self, observation, info, step):
+        """Record one post-action cell and return its row-major integer cell ID."""
         if not self.enabled:
             return None
         phase = int(info["phase"]) if "phase" in info else "ABC".index(info.get("door", "A"))
@@ -31,6 +33,7 @@ class Coverage:
         return y * self.shape[1] + x
 
     def metrics(self, info):
+        """Return unique-cell counts and the first-crossing delay for the active phase."""
         if not self.enabled:
             return {}
         phase = int(info["phase"]) if "phase" in info else "ABC".index(info.get("door", "A"))
@@ -40,10 +43,12 @@ class Coverage:
                 "first_crossing_steps": self.first_crossing[phase]}
 
     def snapshot(self, path):
+        """Save cumulative and per-phase visit counts to a compressed NPZ."""
         if self.enabled:
             np.savez_compressed(path, cumulative=self.counts, per_phase=self.phases)
 
     def summary(self, total_steps):
+        """Summarize visited cells and time bounds for every observed door phase."""
         if not self.enabled:
             return {}
         return {"visited_cells": int(np.count_nonzero(self.counts)), "phases": [

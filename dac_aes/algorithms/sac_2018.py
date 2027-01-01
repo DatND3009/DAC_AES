@@ -1,0 +1,374 @@
+import hashlib
+import json
+import math
+import random
+import sys
+from contextlib import nullcontext
+from pathlib import Path
+
+import gymnasium
+import numpy as np
+import torch
+from torch import nn
+from torch.nn import functional as F
+from hydra.utils import instantiate
+from omegaconf import OmegaConf
+
+from .._networks import mlp
+from ..action_processing import RefinedActions
+from ..coverage import Coverage
+from ..replay import ReplayBuffer
+from ..tracking import log_metrics, start_run, upload_and_prune, source_metadata
+from ..visits import record_visits
+
+
+class ActionValue(nn.Module):
+    def __init__(self, width, observation_dim=2, action_dim=2):
+        """Build an MLP mapping concatenated state/action inputs to one scalar."""
+        super().__init__()
+        self.model = mlp(observation_dim + action_dim, 1, width)
+
+    def forward(self, state, action):
+        """Return one scalar for each state-action pair."""
+        inputs = torch.cat((state, action), dim=-1).to(self.model[0].weight.dtype)
+        return self.model(inputs)
+
+
+class Actor(nn.Module):
+    def __init__(self, width, observation_dim=2, action_dim=2):
+        """Build a Gaussian policy with a shared mean/log-standard-deviation output layer."""
+        super().__init__()
+        # Both upstream policies split one linear output into mean/log std.
+        self.model = mlp(observation_dim, 2 * action_dim, width)
+
+    def distribution(self, state):
+        """Return a diagonal Gaussian with log standard deviations clipped to [-20, 2]."""
+        mean, log_std = self.model(state.to(self.model[0].weight.dtype)).chunk(2, dim=-1)
+        log_std = log_std.clamp(-20.0, 2.0)
+        return torch.distributions.Normal(mean, log_std.exp())
+
+    @staticmethod
+    def squashed_log_prob(distribution, raw):
+        """Return the joint log-density after the tanh change of variables."""
+        log_jacobian = 2.0 * (math.log(2.0) - raw - F.softplus(-2.0 * raw))
+        return (distribution.log_prob(raw) - log_jacobian).sum(dim=-1, keepdim=True)
+
+    def sample(self, state):
+        """Draw a reparameterized tanh action and return its joint log-density."""
+        distribution = self.distribution(state)
+        raw = distribution.rsample()
+        return raw.tanh(), self.squashed_log_prob(distribution, raw)
+
+    def log_prob(self, state, action):
+        """Evaluate the joint log-density of supplied bounded actions."""
+        distribution = self.distribution(state)
+        action = action.to(distribution.loc.dtype)
+        raw = torch.atanh(action.clamp(-1 + 1e-6, 1 - 1e-6))
+        return self.squashed_log_prob(distribution, raw)
+
+
+class SAC2018Actor(Actor):
+    """GaussianPolicy's tanh density in haarnoja/sac (ICML 2018)."""
+
+    @staticmethod
+    def squashed_log_prob(distribution, raw):
+        """Return the joint log-density after the tanh change of variables."""
+        correction = (1.0 - raw.tanh().square() + 1e-6).log()
+        return (distribution.log_prob(raw) - correction).sum(dim=-1, keepdim=True)
+
+
+def optimize_all(updates):
+    """Compute all gradients before changing parameters, as in the TF graphs."""
+    gradients = []
+    for index, (optimizer, loss) in enumerate(updates):
+        parameters = [p for group in optimizer.param_groups for p in group["params"]]
+        grads = torch.autograd.grad(loss, parameters, retain_graph=index + 1 < len(updates))
+        gradients.append((optimizer, parameters, grads))
+    for optimizer, parameters, grads in gradients:
+        optimizer.zero_grad(set_to_none=True)
+        for parameter, grad in zip(parameters, grads):
+            parameter.grad = grad
+        optimizer.step()
+
+
+@torch.no_grad()
+def soft_update(online, target, tau):
+    """Apply target <- (1 - tau) * target + tau * online without gradients."""
+    for param, target_param in zip(online.parameters(), target.parameters()):
+        target_param.lerp_(param, tau)
+
+
+class ActorCritic:
+    actor_type = Actor
+
+    def __init__(self, config, device, scheduler):
+        """Initialize the actor, twin Q networks and their optimizers on device."""
+        self.device, self.config = device, config
+        self.observation_dim = getattr(config, "observation_dim", 2)
+        self.action_dim = getattr(config, "action_dim", 2)
+        self.actor = self.actor_type(config.hidden_dim, self.observation_dim, self.action_dim).to(device)
+        self.q1 = ActionValue(config.hidden_dim, self.observation_dim, self.action_dim).to(device)
+        self.q2 = ActionValue(config.hidden_dim, self.observation_dim, self.action_dim).to(device)
+        self.actor_opt = torch.optim.Adam(self.actor.parameters(), lr=config.policy_lr)
+        self.q_opt = torch.optim.Adam([*self.q1.parameters(), *self.q2.parameters()], lr=config.q_lr)
+        self.aes = scheduler
+        self.losses = {}
+
+    @torch.no_grad()
+    def action(self, state):
+        """Sample one action from the current state without retaining gradients."""
+        action, _ = self.actor.sample(torch.as_tensor(state, dtype=torch.float32, device=self.device).unsqueeze(0))
+        return action[0].cpu().numpy()
+
+    @staticmethod
+    def _mse(prediction, target):
+        """Compute the MSE used by this agent."""
+        return F.mse_loss(prediction, target)
+
+    def critic_loss(self, q1, q2, target):
+        """Return half the sum of the two Q-network MSE losses."""
+        # Upstream uses a separate Adam for each Q. The parameter sets are
+        # disjoint, so a joint optimizer with this sum gives the same gradients.
+        return 0.5 * (self._mse(q1, target) + self._mse(q2, target))
+
+    def metrics(self):
+        """Return detached training scalars and the current entropy coefficient."""
+        metrics = {name: value.item() for name, value in self.losses.items()}
+        metrics["temperature"] = self.temperature
+        if self.aes is not None:
+            metrics.update(self.aes.scalars())
+        return metrics
+
+
+class SAC_2018(ActorCritic):
+    """Original SAC: twin Q, V/target V, fixed entropy coefficient of one.
+
+    Source: https://github.com/haarnoja/sac/blob/master/sac/algos/sac.py
+    GaussianPolicy, uniform action prior, reparameterized policy gradients.
+    The common training config supplies the maze experiment's hyperparameters.
+    """
+
+    actor_type = SAC2018Actor
+
+    def __init__(self, config, device, reward_scale=1.0):
+        """Initialize reward scaling and separate online/target V networks for SAC 2018."""
+        if not math.isfinite(reward_scale) or reward_scale <= 0:
+            raise ValueError("reward_scale must be finite and positive")
+        super().__init__(config, device, scheduler=None)
+        self.reward_scale = reward_scale
+        self.temperature = 1.0
+        self.value = mlp(self.observation_dim, 1, config.hidden_dim).to(device)
+        # Upstream creates target V separately and calls its Polyak op once
+        # in _init_training, rather than making a hard copy of online V.
+        self.value_target = mlp(self.observation_dim, 1, config.hidden_dim).to(device).requires_grad_(False)
+        self.value_opt = torch.optim.Adam(self.value.parameters(), lr=config.q_lr)
+        soft_update(self.value, self.value_target, config.tau)
+
+    def update(self, batch, step):
+        """Update twin Qs, the Q1-based actor and V, then Polyak-update target V."""
+        state, action, reward, next_state, done = batch
+        with torch.no_grad():
+            target = (self.reward_scale * reward
+                      + self.config.gamma * (1 - done) * self.value_target(next_state))
+        critic_loss = self.critic_loss(self.q1(state, action), self.q2(state, action), target)
+
+        # One policy sample is shared by the actor and value losses upstream.
+        new_action, log_pi = self.actor.sample(state)
+        q1_pi = self.q1(state, new_action)
+        q2_pi = self.q2(state, new_action)
+        value_target = (torch.minimum(q1_pi, q2_pi) - log_pi).detach()
+        value_loss = 0.5 * F.mse_loss(self.value(state), value_target)
+        # Keep Q1 here: this is the actor loss in the original SAC repository.
+        # GaussianPolicy does not register Normal.reg_loss_t in the TF
+        # REGULARIZATION_LOSSES collection, so no extra penalty is applied.
+        actor_loss = (log_pi - q1_pi).mean()
+        optimize_all([(self.q_opt, critic_loss), (self.actor_opt, actor_loss),
+                      (self.value_opt, value_loss)])
+        soft_update(self.value, self.value_target, self.config.tau)
+        self.losses = {"critic_loss": critic_loss.detach(), "actor_loss": actor_loss.detach(),
+                       "value_loss": value_loss.detach(), "policy_entropy": -log_pi.detach().mean()}
+
+
+def train(cfg, output):
+    """Run one configured experiment with local outputs and optional W&B upload."""
+    if output.exists():
+        raise FileExistsError(f"Run directory already exists: {output}")
+    with start_run(cfg) as run:
+        if run is not None:
+            run.define_metric("env_step")
+            for prefix in ("train", "exploration", "aes"):
+                run.define_metric(f"{prefix}/*", step_metric="env_step")
+        train_environment(cfg, output, run)
+        if run is not None:
+            upload_and_prune(run, output, cfg.wandb_cfg)
+
+
+def train_environment(cfg, output, run):
+    """Collect transitions, update the agent and save metrics, visits and actor weights."""
+    tr = cfg.training
+    if min(tr.total_steps, tr.buffer_size, tr.batch_size, tr.log_every) < 1:
+        raise ValueError("Training steps, buffer, batch size and frequencies must be positive")
+    if tr.learning_starts < 0:
+        raise ValueError("learning_starts must be nonnegative")
+    random.seed(cfg.seed)
+    np.random.seed(cfg.seed)
+    torch.manual_seed(cfg.seed)
+    torch.backends.cudnn.deterministic = True
+    device = torch.device("cuda" if tr.cuda and torch.cuda.is_available() else "cpu")
+    if device.type == "cpu":
+        torch.set_num_threads(tr.cpu_threads)
+
+    env = instantiate(cfg.env)
+    state, reset_info = env.reset(seed=cfg.seed)
+    env.action_space.seed(cfg.seed)
+    if (not isinstance(env.observation_space, gymnasium.spaces.Box)
+            or not isinstance(env.action_space, gymnasium.spaces.Box)
+            or len(env.observation_space.shape) != 1 or len(env.action_space.shape) != 1):
+        raise ValueError("Current agents require flat continuous observation/action spaces")
+    observation_dim, action_dim = env.observation_space.shape[0], env.action_space.shape[0]
+    if not (np.all(env.action_space.low == -1) and np.all(env.action_space.high == 1)):
+        raise ValueError("Current policies require action bounds [-1, 1]; use an action-rescaling wrapper")
+    agent_config = OmegaConf.merge(OmegaConf.to_container(tr, resolve=True),
+                                  {"observation_dim": observation_dim, "action_dim": action_dim})
+    agent_spec = OmegaConf.create(OmegaConf.to_container(cfg.variant.agent, resolve=True))
+    agent_spec.config = agent_config
+    agent = instantiate(agent_spec, device=device)
+    if hasattr(agent, 'configure_environment'):
+        agent.configure_environment(env)
+    replay = ReplayBuffer(tr.buffer_size, cfg.seed, device, observation_dim, action_dim,
+                          coordinate_dtype=getattr(env, 'coordinate_dtype', np.float32),
+                          store_action_phase=hasattr(agent, 'set_action_phase') and hasattr(env, 'prepare_step'))
+    coverage = Coverage(env, tr.total_steps)
+
+    output.mkdir(parents=True, exist_ok=False)
+    metadata = {"config": OmegaConf.to_container(cfg, resolve=True), "device": str(device),
+                "python": sys.version.split()[0], "gymnasium": gymnasium.__version__,
+                "torch": torch.__version__, "numpy": np.__version__,
+                "layout": getattr(env, "layout", type(env).__name__), "observation_transform": "identity",
+                "implementation": "pytorch_port",
+                "observation_dim": observation_dim, "action_dim": action_dim,
+                "critic_convention": "reward_divided_by_beta" if getattr(agent, "reward_normalized", False)
+                                     else "beta_times_entropy",
+                "source_sha256": {str(p.relative_to(Path(__file__).resolve().parents[1])): hashlib.sha256(p.read_bytes()).hexdigest()
+                                  for p in sorted(Path(__file__).resolve().parents[1].rglob("*.py"))}}
+    if coverage.enabled:
+        metadata["visit_history"] = {"file": "visited_cells.npy", "grid_shape": list(coverage.shape),
+                                     "encoding": "cell_id = y * width + x; one post-action visit per step"}
+    if hasattr(agent, 'process_action'):
+        metadata['action_processing'] = {
+            'method': 'salpha_first_contact_backoff',
+            'proposal': 'diagonal_gaussian',
+            'log_prob': 'gaussian_interior_radial_face_integral_backoff_jacobian',
+            'wall_backoff': env.wall_backoff,
+            'wall_backoff_near_wall': 'half_remaining_normal_distance',
+            'density_source': 'omron-sinicx/action-constrained-RL-benchmark@c6c09f8c22740c40b573f7e04afd37288cb0b31e',
+            'density_function': 'alpha_distribution.radial_integral_gaussian',
+            'action_bounds': [-1, 1],
+            'replay_action': 'processed', 'loss_action': 'processed',
+            'execution': 'processed_displacement_without_second_collision_projection',
+            'coordinate_dtype': 'float64'}
+        metadata['action_processing']['numerics_version'] = tr.action_processing_version
+        metadata['action_processing']['replay_geometry'] = 'layout_at_collection' if env.door_drift else 'static'
+    elif getattr(env,'layout',None)=='maze_custom_v6':
+        metadata['action_processing']={
+            'method':'tanh_legacy_gridmap','proposal':'diagonal_gaussian',
+            'log_prob':'tanh_change_of_variables','replay_action':'tanh',
+            'loss_action':'tanh','execution':'original_gridmap_try_move',
+            'coordinate_dtype':'float64'}
+    if run is not None:
+        metadata["wandb_run_id"] = run.id
+    metadata["source"] = source_metadata()
+    (output / "run.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+    print(f"{cfg.mode.name}/{cfg.variant.name}, seed={cfg.seed}, device={device}", flush=True)
+
+    snapshots = set(tr.heatmap_steps) | set(coverage.phase_starts[1:]) | {tr.total_steps}
+    total_reward = episode_reward = 0.0
+    episode_length = completed_episodes = 0
+    target_hits = np.zeros(len(getattr(env, "target_cells", [])), dtype=int)
+
+    def write_episode(log, step, event, **values):
+        """Write and flush one episode boundary record."""
+        log.write(json.dumps({"step": step, "event": event, **values}) + "\n")
+        log.flush()
+
+    with (
+        (record_visits(output / "visited_cells.npy", tr.total_steps, coverage.shape)
+         if coverage.enabled else nullcontext(None)) as visits,
+        (output / "coverage.jsonl").open("w", encoding="utf-8") as log,
+        (output / "episodes.jsonl").open("w", encoding="utf-8") as episode_log,
+        (output / "events.jsonl").open("w", encoding="utf-8") as event_log,
+    ):
+        write_episode(episode_log, 0, "start", **reset_info)
+        for step in range(1, tr.total_steps + 1):
+            action_context = ()
+            if hasattr(env, 'prepare_step'):
+                state, phase = env.prepare_step()
+                if hasattr(agent, 'set_action_phase'):
+                    agent.set_action_phase(phase)
+                    action_context = (phase,)
+            # The upstream maze exposes raw (x, y); no extra rescaling is applied.
+            action = env.action_space.sample() if step <= tr.learning_starts else agent.action(state)
+            if step <= tr.learning_starts and hasattr(agent, 'process_action'):
+                action = agent.process_action(state, action)
+            next_state, reward, terminated, truncated, info = env.step(action)
+            replay.add(state, action, reward, next_state, terminated, *action_context)
+
+            cell = coverage.record(next_state, info, step)
+            if visits is not None:
+                visits[step - 1] = cell
+            total_reward += reward
+            episode_reward += reward
+            episode_length += 1
+            hit = info.get("target_hit", -1)
+            if info.get("door_changed", False):
+                event_log.write(json.dumps({"step": step, "event": "door_change", "phase": info["phase"],
+                                            "door_openings": info["door_openings"],
+                                            "door_projection": info.get("door_projection"),
+                                            **info.get("door_change_details", {})}) + "\n")
+            for event in info.get("events", ()):
+                event_log.write(json.dumps({"step": step, **event}) + "\n")
+            if hit >= 0:
+                target_hits[hit] += 1
+                event_log.write(json.dumps({"step": step, "event": "target_hit", "target": hit, "reward": reward}) + "\n")
+
+            state = next_state
+            if terminated or truncated:
+                completed_episodes += 1
+                write_episode(episode_log, step, "end", episode=completed_episodes - 1,
+                              length=episode_length, episode_return=episode_reward,
+                              unique_targets=info.get("unique_targets", 0))
+                episode_reward = 0.0
+                episode_length = 0
+                if step < tr.total_steps:
+                    state, reset_info = env.reset()
+                    write_episode(episode_log, step, "start", **reset_info)
+            if step > tr.learning_starts:
+                agent.update(replay.sample(tr.batch_size), step - 1)
+            if step % tr.log_every == 0 or step in snapshots:
+                row = {"step": step, **coverage.metrics(info), "total_reward": total_reward,
+                       "completed_episodes": completed_episodes, **agent.metrics()}
+                row.update({f"target_{i}_hits": int(value) for i, value in enumerate(target_hits)})
+                log.write(json.dumps(row, allow_nan=False) + "\n")
+                if visits is not None:
+                    visits.flush()
+                event_log.flush()
+                log.flush()
+                log_metrics(run, row)
+                print(f"step={step} cells={row.get('visited_cells', '-')} reward={total_reward:g} "
+                      f"temperature={row['temperature']:.5g}", flush=True)
+            if step in snapshots:
+                coverage.snapshot(output / f"visits_{step:06d}.npz")
+
+    summary = {"total_steps": tr.total_steps, "total_reward": total_reward,
+               "completed_episodes": completed_episodes, "target_hits": target_hits.tolist(),
+               **coverage.summary(tr.total_steps)}
+    torch.save(agent.actor.state_dict(), output / "actor.pt")
+    (output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    env.close()
+    print(f"Results: {output}")
+
+
+if __name__ == "__main__":
+    from ._cli import launch
+
+    launch(train, 'sac_2018')

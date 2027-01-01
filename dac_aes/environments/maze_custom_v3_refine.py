@@ -11,6 +11,7 @@ class MazeCustomV3Refine(MazeCustomV3):
     observation_dtype = np.float64
 
     def __init__(self, *, protocol_revision=1, door_drift=False, target_mode='fixed', wall_backoff=1e-4, **kwargs):
+        """Configure v3 with SAlpha actions and float64 coordinates."""
         if protocol_revision != 1:
             raise ValueError('v3 refine requires protocol_revision=1')
         super().__init__(protocol_revision=2, door_drift=door_drift, target_mode=target_mode, **kwargs)
@@ -21,6 +22,7 @@ class MazeCustomV3Refine(MazeCustomV3):
         self._pending_drift = {}
 
     def reset(self, *, seed=None, options=None):
+        """Reset to start and select targets and layout for the new episode."""
         previous_phase = self.phase
         state, info = super().reset(seed=seed, options=options)
         self._pending_drift = {}
@@ -30,6 +32,7 @@ class MazeCustomV3Refine(MazeCustomV3):
         return state, info
 
     def make_action_processor(self):
+        """Build SAlpha projection geometry for the available door phases."""
         masks = None
         if self.door_drift:
             masks = []
@@ -46,6 +49,7 @@ class MazeCustomV3Refine(MazeCustomV3):
         return CollisionActionProjection(self.obstacle_mask, masks, self.wall_backoff)
 
     def prepare_step(self):
+        """Apply due drift when safe and return the current observation and phase."""
         phase = sum(self.steps >= boundary for boundary in self.drift_steps) if self.door_drift else 0
         if phase != self.phase:
             projection = self._apply_phase(phase)
@@ -56,12 +60,14 @@ class MazeCustomV3Refine(MazeCustomV3):
         return np.array([position.x, position.y], dtype=np.float64), self.phase
 
     def step(self, action):
+        """Execute the processed action and attach pending door-change metadata."""
         state, reward, terminated, truncated, info = super().step(action)
         info.update(self._pending_drift)
         self._pending_drift = {}
         return state, reward, terminated, truncated, info
 
     def _advance(self, action):
+        """Apply the processed displacement without a second collision projection."""
         old = self._grid.agentCurrentLoc
         start = np.array([old.x, old.y], dtype=np.float64)
         end = start+action

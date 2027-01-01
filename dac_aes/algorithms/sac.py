@@ -1,23 +1,189 @@
+import copy
+import hashlib
 import json
+import math
 import random
 import sys
 from contextlib import nullcontext
-import hashlib
 from pathlib import Path
 
 import gymnasium
 import numpy as np
 import torch
+from torch import nn
+from torch.nn import functional as F
 from hydra.utils import instantiate
 from omegaconf import OmegaConf
 
-from .replay import ReplayBuffer
-from .tracking import log_metrics, start_run, upload_and_prune
-from .visits import record_visits
-from .coverage import Coverage
+from .._networks import mlp
+from ..action_processing import RefinedActions
+from ..coverage import Coverage
+from ..replay import ReplayBuffer
+from ..tracking import log_metrics, start_run, upload_and_prune, source_metadata
+from ..visits import record_visits
+
+
+class ActionValue(nn.Module):
+    def __init__(self, width, observation_dim=2, action_dim=2):
+        """Build an MLP mapping concatenated state/action inputs to one scalar."""
+        super().__init__()
+        self.model = mlp(observation_dim + action_dim, 1, width)
+
+    def forward(self, state, action):
+        """Return one scalar for each state-action pair."""
+        inputs = torch.cat((state, action), dim=-1).to(self.model[0].weight.dtype)
+        return self.model(inputs)
+
+
+class Actor(nn.Module):
+    def __init__(self, width, observation_dim=2, action_dim=2):
+        """Build a Gaussian policy with a shared mean/log-standard-deviation output layer."""
+        super().__init__()
+        # Both upstream policies split one linear output into mean/log std.
+        self.model = mlp(observation_dim, 2 * action_dim, width)
+
+    def distribution(self, state):
+        """Return a diagonal Gaussian with log standard deviations clipped to [-20, 2]."""
+        mean, log_std = self.model(state.to(self.model[0].weight.dtype)).chunk(2, dim=-1)
+        log_std = log_std.clamp(-20.0, 2.0)
+        return torch.distributions.Normal(mean, log_std.exp())
+
+    @staticmethod
+    def squashed_log_prob(distribution, raw):
+        """Return the joint log-density after the tanh change of variables."""
+        log_jacobian = 2.0 * (math.log(2.0) - raw - F.softplus(-2.0 * raw))
+        return (distribution.log_prob(raw) - log_jacobian).sum(dim=-1, keepdim=True)
+
+    def sample(self, state):
+        """Draw a reparameterized tanh action and return its joint log-density."""
+        distribution = self.distribution(state)
+        raw = distribution.rsample()
+        return raw.tanh(), self.squashed_log_prob(distribution, raw)
+
+    def log_prob(self, state, action):
+        """Evaluate the joint log-density of supplied bounded actions."""
+        distribution = self.distribution(state)
+        action = action.to(distribution.loc.dtype)
+        raw = torch.atanh(action.clamp(-1 + 1e-6, 1 - 1e-6))
+        return self.squashed_log_prob(distribution, raw)
+
+
+def optimize_all(updates):
+    """Compute all gradients before changing parameters, as in the TF graphs."""
+    gradients = []
+    for index, (optimizer, loss) in enumerate(updates):
+        parameters = [p for group in optimizer.param_groups for p in group["params"]]
+        grads = torch.autograd.grad(loss, parameters, retain_graph=index + 1 < len(updates))
+        gradients.append((optimizer, parameters, grads))
+    for optimizer, parameters, grads in gradients:
+        optimizer.zero_grad(set_to_none=True)
+        for parameter, grad in zip(parameters, grads):
+            parameter.grad = grad
+        optimizer.step()
+
+
+@torch.no_grad()
+def soft_update(online, target, tau):
+    """Apply target <- (1 - tau) * target + tau * online without gradients."""
+    for param, target_param in zip(online.parameters(), target.parameters()):
+        target_param.lerp_(param, tau)
+
+
+class ActorCritic:
+    actor_type = Actor
+
+    def __init__(self, config, device, scheduler):
+        """Initialize the actor, twin Q networks and their optimizers on device."""
+        self.device, self.config = device, config
+        self.observation_dim = getattr(config, "observation_dim", 2)
+        self.action_dim = getattr(config, "action_dim", 2)
+        self.actor = self.actor_type(config.hidden_dim, self.observation_dim, self.action_dim).to(device)
+        self.q1 = ActionValue(config.hidden_dim, self.observation_dim, self.action_dim).to(device)
+        self.q2 = ActionValue(config.hidden_dim, self.observation_dim, self.action_dim).to(device)
+        self.actor_opt = torch.optim.Adam(self.actor.parameters(), lr=config.policy_lr)
+        self.q_opt = torch.optim.Adam([*self.q1.parameters(), *self.q2.parameters()], lr=config.q_lr)
+        self.aes = scheduler
+        self.losses = {}
+
+    @torch.no_grad()
+    def action(self, state):
+        """Sample one action from the current state without retaining gradients."""
+        action, _ = self.actor.sample(torch.as_tensor(state, dtype=torch.float32, device=self.device).unsqueeze(0))
+        return action[0].cpu().numpy()
+
+    @staticmethod
+    def _mse(prediction, target):
+        """Compute the MSE used by this agent."""
+        return F.mse_loss(prediction, target)
+
+    def critic_loss(self, q1, q2, target):
+        """Return half the sum of the two Q-network MSE losses."""
+        # Upstream uses a separate Adam for each Q. The parameter sets are
+        # disjoint, so a joint optimizer with this sum gives the same gradients.
+        return 0.5 * (self._mse(q1, target) + self._mse(q2, target))
+
+    def metrics(self):
+        """Return detached training scalars and the current entropy coefficient."""
+        metrics = {name: value.item() for name, value in self.losses.items()}
+        metrics["temperature"] = self.temperature
+        if self.aes is not None:
+            metrics.update(self.aes.scalars())
+        return metrics
+
+
+class SAC(ActorCritic):
+    """SAC v2: twin Q/Q targets, automatic temperature, no V network."""
+
+    def __init__(self, config, device, scheduler=None):
+        """Initialize target Q networks and automatic or AES-controlled temperature."""
+        super().__init__(config, device, scheduler)
+        self.q1_target = copy.deepcopy(self.q1).requires_grad_(False)
+        self.q2_target = copy.deepcopy(self.q2).requires_grad_(False)
+        self.temperature = self.aes.value if self.aes is not None else 1.0
+        if self.aes is None:
+            self.log_temperature = torch.zeros(1, device=device, requires_grad=True)
+            self.temperature_opt = torch.optim.Adam([self.log_temperature], lr=config.policy_lr)
+
+    def update(self, batch, step):
+        """Update Q, actor and temperature from (state, action, reward, next_state, terminated)."""
+        state, action, reward, next_state, done = batch
+        discount = self.config.gamma * (1 - done)
+        with torch.no_grad():
+            next_action, next_log_pi = self.actor.sample(next_state)
+            next_q = torch.minimum(self.q1_target(next_state, next_action),
+                                   self.q2_target(next_state, next_action))
+            target = reward + discount * (next_q - self.temperature * next_log_pi)
+        q1, q2 = self.q1(state, action), self.q2(state, action)
+        if self.aes is not None:
+            self.temperature = self.aes.update(torch.cat((q1.detach() - target, q2.detach() - target)))
+            target = reward + discount * (next_q - self.temperature * next_log_pi)
+        critic_loss = self.critic_loss(q1, q2, target)
+
+        new_action, log_pi = self.actor.sample(state)
+        q = torch.minimum(self.q1(state, new_action), self.q2(state, new_action))
+        actor_loss = (self.temperature * log_pi - q).mean()
+        updates = [(self.q_opt, critic_loss), (self.actor_opt, actor_loss)]
+        self.losses = {"critic_loss": critic_loss.detach(), "actor_loss": actor_loss.detach(),
+                       "policy_entropy": -log_pi.detach().mean()}
+        if self.aes is None:
+            # Original log-alpha loss; target entropy = -dim(action).
+            temperature_loss = -(self.log_temperature * (log_pi.detach() - action.shape[-1])).mean()
+            updates.append((self.temperature_opt, temperature_loss))
+            self.losses["temperature_loss"] = temperature_loss.detach()
+        optimize_all(updates)
+        if self.aes is None:
+            self.temperature = self.log_temperature.detach().exp().item()
+        # One policy/temperature update per critic update, without AES's delay.
+        soft_update(self.q1, self.q1_target, self.config.tau)
+        soft_update(self.q2, self.q2_target, self.config.tau)
+
+
+class SACRefine(RefinedActions, SAC):
+    pass
 
 
 def train(cfg, output):
+    """Run one configured experiment with local outputs and optional W&B upload."""
     if output.exists():
         raise FileExistsError(f"Run directory already exists: {output}")
     with start_run(cfg) as run:
@@ -31,6 +197,7 @@ def train(cfg, output):
 
 
 def train_environment(cfg, output, run):
+    """Collect transitions, update the agent and save metrics, visits and actor weights."""
     tr = cfg.training
     if min(tr.total_steps, tr.buffer_size, tr.batch_size, tr.log_every) < 1:
         raise ValueError("Training steps, buffer, batch size and frequencies must be positive")
@@ -75,8 +242,8 @@ def train_environment(cfg, output, run):
                 "observation_dim": observation_dim, "action_dim": action_dim,
                 "critic_convention": "reward_divided_by_beta" if getattr(agent, "reward_normalized", False)
                                      else "beta_times_entropy",
-                "source_sha256": {str(p.relative_to(Path(__file__).parent)): hashlib.sha256(p.read_bytes()).hexdigest()
-                                  for p in sorted(Path(__file__).parent.rglob("*.py"))}}
+                "source_sha256": {str(p.relative_to(Path(__file__).resolve().parents[1])): hashlib.sha256(p.read_bytes()).hexdigest()
+                                  for p in sorted(Path(__file__).resolve().parents[1].rglob("*.py"))}}
     if coverage.enabled:
         metadata["visit_history"] = {"file": "visited_cells.npy", "grid_shape": list(coverage.shape),
                                      "encoding": "cell_id = y * width + x; one post-action visit per step"}
@@ -103,6 +270,7 @@ def train_environment(cfg, output, run):
             'coordinate_dtype':'float64'}
     if run is not None:
         metadata["wandb_run_id"] = run.id
+    metadata["source"] = source_metadata()
     (output / "run.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     print(f"{cfg.mode.name}/{cfg.variant.name}, seed={cfg.seed}, device={device}", flush=True)
 
@@ -112,6 +280,7 @@ def train_environment(cfg, output, run):
     target_hits = np.zeros(len(getattr(env, "target_cells", [])), dtype=int)
 
     def write_episode(log, step, event, **values):
+        """Write and flush one episode boundary record."""
         log.write(json.dumps({"step": step, "event": event, **values}) + "\n")
         log.flush()
 
@@ -177,8 +346,7 @@ def train_environment(cfg, output, run):
                     visits.flush()
                 event_log.flush()
                 log.flush()
-                if run is not None:
-                    log_metrics(run, row)
+                log_metrics(run, row)
                 print(f"step={step} cells={row.get('visited_cells', '-')} reward={total_reward:g} "
                       f"temperature={row['temperature']:.5g}", flush=True)
             if step in snapshots:
@@ -193,5 +361,7 @@ def train_environment(cfg, output, run):
     print(f"Results: {output}")
 
 
-# Compatibility for callers of the earlier maze-only training entry point.
-train_maze = train_environment
+if __name__ == "__main__":
+    from ._cli import launch
+
+    launch(train, 'sac')

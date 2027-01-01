@@ -17,6 +17,7 @@ class MazeCustomV4(gym.Env):
                  protocol_revision=1, drift_interval=(400, 800), door_min_jump=14,
                  door_history=3, schedule_steps=150000, wall_backoff=1e-4,
                  fixed_targets=((75, 25), (25, 75))):
+        """Configure seeded abrupt door drift, fixed targets and deferred changes."""
         if protocol_revision != 1 or episode_length is not None or target_mode != "fixed":
             raise ValueError("Custom v4 uses fixed targets and reward-terminated episodes")
         if (len(drift_interval) != 2 or any(int(v) != v for v in drift_interval)
@@ -43,6 +44,7 @@ class MazeCustomV4(gym.Env):
 
     @classmethod
     def _mask(cls, layout):
+        """Build a 100x100 obstacle mask from vertical and horizontal door intervals."""
         vertical, horizontal = layout
         mask = np.zeros((100, 100), dtype=bool)
         mask[:, 48:53] = True
@@ -54,12 +56,14 @@ class MazeCustomV4(gym.Env):
         return mask
 
     def _build_schedule(self, seed):
+        """Precompute seed-specific layouts and drift intervals independently of agent RNG."""
         slots = np.asarray(self.SLOT_STARTS)
         starts = np.array([17, 77, 17, 77])
         history = [[int(v)] for v in starts]
         self.door_layouts, self.drift_steps, self.drift_intervals = [], [], []
 
         def layout():
+            """Convert opening starts into vertical and horizontal door intervals."""
             pairs = tuple((int(v), int(v + self.DOOR_WIDTH)) for v in starts)
             return (pairs[:2], pairs[2:])
 
@@ -87,11 +91,13 @@ class MazeCustomV4(gym.Env):
         self._masks = [self._mask(v) for v in self.door_layouts]
 
     def _door_info(self):
+        """Return the current door openings in serializable form."""
         vertical, horizontal = self.door_layouts[self.phase]
         return {"vertical": [list(v) for v in vertical],
                 "horizontal": [list(v) for v in horizontal]}
 
     def reset(self, *, seed=None, options=None):
+        """Reset to start and select targets and layout for the new episode."""
         super().reset(seed=seed)
         if seed is not None:
             self._build_schedule(seed)
@@ -115,13 +121,16 @@ class MazeCustomV4(gym.Env):
                                       "door_openings": self._door_info()}
 
     def make_action_processor(self):
+        """Build SAlpha projection geometry for the available door phases."""
         return CollisionActionProjection(self._masks[0], self._masks if self.door_drift else None,
                                          self.wall_backoff)
 
     def _in_passage(self):
+        """Test whether the current position occupies a door corridor."""
         return self.room_at(self.position) is None
 
     def prepare_step(self):
+        """Apply due drift when safe and return the current observation and phase."""
         if self._prepared_at == self.steps:
             return self.position.copy(), self.phase
         if self.next_drift_at is not None and self.steps >= self.next_drift_at:
@@ -148,6 +157,7 @@ class MazeCustomV4(gym.Env):
         return self.position.copy(), self.phase
 
     def _record_search(self, room):
+        """Record wall-adjacent coordinate bins searched from the current room."""
         x, y = self.position
         right, upper = room % 2, room // 2
         if (x <= 58 if right else x >= 43):
@@ -156,9 +166,11 @@ class MazeCustomV4(gym.Env):
             self._search.setdefault((room, room ^ 2), set()).add(int(np.floor(x)))
 
     def _advance_action(self,action):
+        """Return the next position produced by the configured action execution rule."""
         return self.position + np.asarray(action,dtype=np.float64)
 
     def step(self, action):
+        """Advance once, record room/door events and terminate on a target hit."""
         self.prepare_step()
         previous_cell = np.floor(self.position).astype(int)
         self.position = self._advance_action(action)

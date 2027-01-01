@@ -15,6 +15,7 @@ class AESConfig:
 
 class AESScheduler:
     def __init__(self, config: AESConfig):
+        """Validate AES bounds and initialize the empty TD-error history."""
         if not (0 <= config.q <= 1 and 0 <= config.beta < 1 and config.kappa > 0
                 and 0 < config.lambda_min <= config.lambda_max
                 and all(math.isfinite(v) for v in vars(config).values())):
@@ -26,6 +27,7 @@ class AESScheduler:
         self.value = config.lambda_min
 
     def update(self, residuals):
+        """Update the smoothed absolute-TD-error quantile and return the clipped coefficient."""
         if residuals.numel() == 0 or not torch.isfinite(residuals).all():
             raise ValueError("AES requires nonempty finite TD residuals")
         with torch.no_grad():
@@ -43,16 +45,19 @@ class AESScheduler:
         return self.value
 
     def state_dict(self):
+        """Export scheduler configuration and running statistics."""
         return {"config": vars(self.config).copy(), "ema": self.ema,
                 "accumulated": self.accumulated, "step": self.step, "value": self.value}
 
     def load_state_dict(self, state):
+        """Restore running statistics only when the AES configuration matches."""
         if state["config"] != vars(self.config):
             raise ValueError("AES checkpoint configuration differs")
         for key in ("ema", "accumulated", "step", "value"):
             setattr(self, key, state[key])
 
     def scalars(self):
+        """Return AES diagnostics using the existing metric names."""
         return {
             "aes/raw_proxy_ema": 0.0 if self.ema is None else self.ema,
             "aes/accumulated_proxy": self.accumulated,

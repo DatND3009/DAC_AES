@@ -1,33 +1,3 @@
-# MIT License
-#
-# Copyright (c) 2018 Softlearning authors and contributors
-#
-# Softlearning uses a shared copyright model: each contributor holds copyright over
-# their contributions to Softlearning. The project versioning records all such
-# contribution and copyright details.
-#
-# By contributing to the Softlearning repository through pull-request, comment,
-# or otherwise, the contributor releases their content to the license and
-# copyright terms herein.
-#
-# Permission is hereby granted, free of charge, to any person obtaining a copy
-# of this software and associated documentation files (the "Software"), to deal
-# in the Software without restriction, including without limitation the rights
-# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-# copies of the Software, and to permit persons to whom the Software is
-# furnished to do so, subject to the following conditions:
-#
-# The above copyright notice and this permission notice shall be included in all
-# copies or substantial portions of the Software.
-#
-# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-# SOFTWARE.
-
 import copy
 import math
 import os
@@ -125,12 +95,13 @@ def line_intersect(x0, y0, x1, y1, x2, y2, x3, y3, eps=1e-06):
     return ([x, y], flag)
 
 def two_point_distance(x0, y0, x1, y1):
+    """Return the Euclidean distance between two x/y points."""
     dx = x1 - x0
     dy = y1 - y0
     return math.sqrt(dx ** 2 + dy ** 2)
 
 def round_if_needed(x, eps=0.0001):
-    """Rount to the nearest integer if x falls into the eps around a integer."""
+    """Round x to the nearest integer only when it is less than eps away."""
     if isinstance(x, (int, np.integer)):
         return x
     if x is None:
@@ -146,14 +117,17 @@ def round_if_needed(x, eps=0.0001):
 class GridMapException(Exception):
 
     def __init__(self, msg):
+        """Store the GridMap error message."""
         self.msg = msg
 
     def __str__(self):
+        """Return the stored error, index or coordinate as readable text."""
         return repr(self.msg)
 
 class BlockIndex(object):
 
     def __init__(self, r, c):
+        """Store integer row and column indices for one map cell."""
         assert isinstance(r, (int, np.integer))
         assert isinstance(c, (int, np.integer))
         self.r = r
@@ -161,19 +135,23 @@ class BlockIndex(object):
         self.size = 2
 
     def __str__(self):
+        """Return the stored error, index or coordinate as readable text."""
         return 'index({}, {})'.format(self.r, self.c)
 
 class BlockCoor(object):
 
     def __init__(self, x, y):
+        """Store continuous x/y coordinates."""
         self.x = x
         self.y = y
         self.size = 2
 
     def __str__(self):
+        """Return the stored error, index or coordinate as readable text."""
         return 'coor({}, {})'.format(self.x, self.y)
 
 def two_coor_distance(c0, c1):
+    """Return the Euclidean distance between two coordinate objects."""
     dx = c1.x - c0.x
     dy = c1.y - c0.y
     return math.sqrt(dx ** 2 + dy ** 2)
@@ -181,14 +159,17 @@ def two_coor_distance(c0, c1):
 class BlockCoorDelta(object):
 
     def __init__(self, dx, dy):
+        """Store a continuous dx/dy displacement."""
         self.dx = dx
         self.dy = dy
         self.size = 2
 
     def __str__(self):
+        """Return the stored error, index or coordinate as readable text."""
         return 'CoorDelta({}, {})'.format(self.dx, self.dy)
 
     def convert_to_direction_delta(self):
+        """Return the component-wise signs of the displacement as a new delta."""
         dx = 0
         dy = 0
         if self.dx > 0:
@@ -204,6 +185,7 @@ class BlockCoorDelta(object):
 class Block(object):
 
     def __init__(self, x=0, y=0, h=1, w=1):
+        """Initialize an axis-aligned block and its four corners."""
         if not isinstance(x, (int, np.integer)) or not isinstance(y, (int, np.integer)) or (not isinstance(h, (int, np.integer))) or (not isinstance(w, (int, np.integer))):
             raise TypeError('x, y, h, and w must be integers.')
         self.coor = [x, y]
@@ -216,6 +198,7 @@ class Block(object):
         self.value = 0
 
     def update_corners(self):
+        """Recompute the four corners after changing block coordinates or size."""
         x = self.coor[0]
         y = self.coor[1]
         h = self.size[0]
@@ -223,6 +206,7 @@ class Block(object):
         self.corners = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]
 
     def set_coor(self, x, y, flagUpdate=True):
+        """Set the integer block origin and optionally update its corners."""
         if not isinstance(x, (int, np.integer)) or not isinstance(y, (int, np.integer)):
             raise TypeError('x and y must be integers.')
         self.coor = [x, y]
@@ -230,6 +214,7 @@ class Block(object):
             self.update_corners()
 
     def set_size(self, h, w, flagUpdate=True):
+        """Set positive integer block dimensions and optionally update corners."""
         if not isinstance(h, (int, np.integer)) or not isinstance(w, (int, np.integer)):
             raise TypeError('h and w must be integers.')
         if h <= 0 or w <= 0:
@@ -239,10 +224,12 @@ class Block(object):
             self.update_corners()
 
     def set_coor_size(self, x, y, h, w):
+        """Set block origin and dimensions, then update its corners."""
         self.set_coor(x, y, False)
         self.set_size(h, w)
 
     def get_coor(self, idx=0):
+        """Return the selected corner coordinate; idx must be in [0, 3]."""
         if not isinstance(idx, (int, np.integer)):
             raise TypeError('idx must be an integer')
         if idx < 0 or idx > 3:
@@ -250,6 +237,7 @@ class Block(object):
         return self.corners[idx]
 
     def is_inside(self, x, y):
+        """Test membership in the block using inclusive lower and exclusive upper bounds."""
         if x >= self.corners[0][0] and x < self.corners[1][0] and (y >= self.corners[0][1]) and (y < self.corners[3][1]):
             return True
         return False
@@ -257,6 +245,7 @@ class Block(object):
 class NormalBlock(Block):
 
     def __init__(self, x=0, y=0, h=1, w=1, value=-0.1):
+        """Initialize a traversable block with its configured cell value."""
         super(NormalBlock, self).__init__(x, y, h, w)
         self.color = '#FFFFFFFF'
         self.name = 'NormalBlock'
@@ -265,6 +254,7 @@ class NormalBlock(Block):
 class ObstacleBlock(Block):
 
     def __init__(self, x=0, y=0, h=1, w=1, value=-10):
+        """Initialize an obstacle block with its configured collision value."""
         super(ObstacleBlock, self).__init__(x, y, h, w)
         self.color = '#FF0000FF'
         self.name = 'ObstacleBlock'
@@ -273,6 +263,7 @@ class ObstacleBlock(Block):
 class StartingBlock(Block):
 
     def __init__(self, x=0, y=0, h=1, w=1, value=-0.1, startingPoint=None):
+        """Initialize a start block and an optional point inside it."""
         super(StartingBlock, self).__init__(x, y, h, w)
         self.color = '#00FF00FF'
         self.name = 'StartingBlock'
@@ -282,21 +273,25 @@ class StartingBlock(Block):
             self.set_starting_point(startingPoint[0], startingPoint[1])
 
     def set_starting_point(self, x, y):
+        """Set a start point only if it lies inside this block."""
         if self.is_inside(x, y):
             self.startingPoint = [x, y]
         else:
             raise GridMapException('Specified coordinate (%f, %f) is out of the range of the starting block ( %f <= x < %f, %f <= y < %f ).' % x, y, self.corners[0][0], self.corners[1][0], self.corners[0][1], self.corners[3][1])
 
     def get_starting_point_coor(self):
+        """Return the start point as a new BlockCoor object."""
         coor = BlockCoor(self.startingPoint[0], self.startingPoint[1])
         return coor
 
     def get_starting_point_list(self):
+        """Return the stored start-point list."""
         return self.startingPoint
 
 class EndingBlock(Block):
 
     def __init__(self, x=0, y=0, h=1, w=1, value=100, endPoint=None):
+        """Initialize an ending block and an optional point inside it."""
         super(EndingBlock, self).__init__(x, y, h, w)
         self.color = '#0000FFFF'
         self.name = 'EndingBlock'
@@ -306,12 +301,14 @@ class EndingBlock(Block):
             self.set_end_point(endPoint[0], endPoint[1])
 
     def set_end_point(self, x, y):
+        """Set an end point only if it lies inside this block."""
         if self.is_inside(x, y):
             self.endPoint = [x, y]
         else:
             raise GridMapException('Specified coordinate (%f, %f) is out of the range of the ending block ( %f <= x < %f, %f <= y < %f ).' % x, y, self.corners[0][0], self.corners[1][0], self.corners[0][1], self.corners[3][1])
 
     def is_in_range(self, x, y, r):
+        """Test whether a point is within nonnegative radius r of the end point."""
         if r < 0:
             raise GridMapException('r should not be negative. r = %f.' % r)
         dx = x - self.endPoint[0]
@@ -323,10 +320,12 @@ class EndingBlock(Block):
             return False
 
     def get_ending_point_coor(self):
+        """Return the end point as a new BlockCoor object."""
         coor = BlockCoor(self.endPoint[0], self.endPoint[1])
         return coor
 
     def get_ending_point_list(self):
+        """Return a copy of the end-point list."""
         return copy.deepcopy(self.endPoint)
 
 def add_element_to_2D_list(ele, li):
@@ -363,6 +362,7 @@ class GridMap2D(object):
     I_Y = 1
 
     def __init__(self, rows, cols, origin=[0, 0], stepSize=[1, 1], name='Default Name', outOfBoundValue=-10):
+        """Configure grid dimensions, coordinate spacing and out-of-bounds value."""
         assert isinstance(rows, (int, np.integer))
         assert isinstance(cols, (int, np.integer))
         assert isinstance(origin[0], (int, np.integer))
@@ -396,12 +396,15 @@ class GridMap2D(object):
         self.potentialValueMax = 0
 
     def get_center_coor(self):
+        """Return a copy of the map center coordinate."""
         return copy.deepcopy(self.centerCoor)
 
     def get_map_size(self):
+        """Return a copy of the map height and width in coordinate units."""
         return copy.deepcopy(self.mapSize)
 
     def initialize(self):
+        """Allocate normal cells and initialize map corners, center and physical size."""
         if True == self.isInitialized:
             raise GridMapException('Map already initialized.')
         self.blockRows = []
@@ -423,6 +426,7 @@ class GridMap2D(object):
         self.mapSize = [self.corners[3][GridMap2D.I_Y] - self.corners[0][GridMap2D.I_Y], self.corners[1][GridMap2D.I_X] - self.corners[0][GridMap2D.I_X]]
 
     def get_block(self, index):
+        """Return the block at the supplied row/column index."""
         if isinstance(index, BlockIndex):
             if index.r >= self.rows or index.c >= self.cols:
                 raise IndexError('Index out of range. indx = [%d, %d]' % (index.r, index.c))
@@ -433,10 +437,12 @@ class GridMap2D(object):
             return self.blockRows[index[GridMap2D.I_R]][index[GridMap2D.I_C]]
 
     def is_obstacle_block(self, index):
+        """Test whether the indexed cell is an obstacle block."""
         b = self.get_block(index)
         return isinstance(b, ObstacleBlock)
 
     def is_ending_block(self, index):
+        """Test whether the indexed cell is an ending block."""
         b = self.get_block(index)
         return isinstance(b, EndingBlock)
 
@@ -470,6 +476,7 @@ class GridMap2D(object):
         return eb.is_in_range(coor.x, coor.y, radius)
 
     def set_starting_block_s(self, r, c, value=None, startingPoint=None):
+        """Set a start block by integer row/column and optional start point."""
         assert isinstance(r, (int, np.integer))
         assert isinstance(c, (int, np.integer))
         if True == self.is_ending_block(BlockIndex(r, c)):
@@ -488,6 +495,7 @@ class GridMap2D(object):
         self.haveStartingBlock = True
 
     def set_starting_block(self, index, value=None, startingPoint=None):
+        """Set a start block by BlockIndex and optional start point."""
         if isinstance(index, BlockIndex):
             if startingPoint is None:
                 self.set_starting_block_s(index.r, index.c, value)
@@ -499,6 +507,7 @@ class GridMap2D(object):
             raise TypeError('index should be an object of BlockIndex or a list or a tuple.')
 
     def add_obstacle_s(self, r, c, value=None):
+        """Replace the specified row/column cell with an obstacle block."""
         assert isinstance(r, (int, np.integer))
         assert isinstance(c, (int, np.integer))
         if r == self.startingBlockIdx.r and c == self.startingBlockIdx.c:
@@ -514,6 +523,7 @@ class GridMap2D(object):
         add_element_to_2D_list([r, c], self.obstacleIndices)
 
     def add_obstacle(self, index, value=None):
+        """Replace the indexed cell with an obstacle block."""
         if isinstance(index, BlockIndex):
             self.add_obstacle_s(index.r, index.c, value)
         elif isinstance(index, (list, tuple)):
@@ -538,6 +548,7 @@ class GridMap2D(object):
         self.blockRows[r][c] = temp
 
     def is_out_of_or_on_boundary_s(self, x, y):
+        """Test whether a coordinate is outside or exactly on the map boundary."""
         if x <= self.corners[0][GridMap2D.I_X] or x >= self.corners[1][GridMap2D.I_X] or y <= self.corners[0][GridMap2D.I_Y] or (y >= self.corners[3][GridMap2D.I_Y]):
             return True
         return False
@@ -552,6 +563,7 @@ class GridMap2D(object):
             raise GridMapException('coor should be either an object of BlockCoor or a list')
 
     def is_out_of_boundary_s(self, x, y):
+        """Test whether a coordinate is strictly outside the map boundary."""
         if x < self.corners[0][GridMap2D.I_X] or x > self.corners[1][GridMap2D.I_X] or y < self.corners[0][GridMap2D.I_Y] or (y > self.corners[3][GridMap2D.I_Y]):
             return True
         return False
@@ -746,6 +758,7 @@ class GridMapEnv(object):
     END_POINT_MODE_RADIUS = 2
 
     def __init__(self, name='DefaultGridMapEnv', gridMap=None, workingDir='./'):
+        """Initialize the legacy environment wrapper around a GridMap2D instance."""
         self.name = name
         self.map = gridMap
         self.workingDir = workingDir
@@ -783,6 +796,7 @@ class GridMapEnv(object):
         self.drawnAgentPaths = 0
 
     def clip_action(self, action):
+        """Copy and clip each displacement component to the configured action bounds."""
         if False == self.flagActionClip:
             raise GridMapException('Action clipping is disabled.')
         clipped = copy.deepcopy(action)

@@ -1,4 +1,4 @@
 name: sac
 agent:
-  _target_: dac_aes.agents.SAC
+  _target_: dac_aes.algorithms.sac.SAC
   config: ${training}

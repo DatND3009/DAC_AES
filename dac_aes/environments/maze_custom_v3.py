@@ -10,6 +10,7 @@ class MazeCustomV3(MazeCustomV2):
 
     def __init__(self, *, fixed_targets=((75, 25), (25, 75)), episode_length=None,
                  protocol_revision=2, **kwargs):
+        """Configure two adjacent-room targets and reward-triggered resets."""
         if episode_length is not None:
             raise ValueError("Custom v3 episodes end on target hits, without a step limit")
         if protocol_revision != 2:
@@ -18,6 +19,7 @@ class MazeCustomV3(MazeCustomV2):
         super().__init__(fixed_targets=fixed_targets, episode_length=None, **kwargs)
 
     def _apply_phase(self, phase):
+        """Change doors while preserving position, projecting it out of any new wall."""
         previous = self._grid.agentCurrentLoc
         position = np.array([previous.x, previous.y], dtype=float)
         super()._apply_phase(phase)
@@ -37,6 +39,7 @@ class MazeCustomV3(MazeCustomV2):
         return projection
 
     def step(self, action):
+        """Apply scheduled drift, advance once and terminate on a target hit."""
         phase = sum(self.steps >= boundary for boundary in self.drift_steps) if self.door_drift else 0
         changed = phase != self.phase
         projection = self._apply_phase(phase) if changed else None

@@ -1,4 +1,4 @@
-_target_: dac_aes.environments.MazeCustomV3
+_target_: dac_aes.environments.maze_custom_v3.MazeCustomV3
 protocol_revision: 2
 episode_length: null
 door_drift: ${mode.door_drift}

@@ -14,6 +14,7 @@ class DacMaze(gym.Env):
     observation_dtype = np.float32
 
     def __init__(self, *, episode_length=1000, door_drift=False):
+        """Build the four-room continuous maze and its Gymnasium spaces."""
         super().__init__()
         if episode_length is not None and episode_length < 1:
             raise ValueError("episode_length must be positive")
@@ -28,6 +29,7 @@ class DacMaze(gym.Env):
         self._last_room = 0
 
     def _set_grid(self, openings, *, vertical_openings=None):
+        """Rebuild the GridMap from horizontal and vertical door openings."""
         vertical_openings = openings if vertical_openings is None else vertical_openings
         # Exact GME_NP_pure geometry; subclasses can select the doorway intervals.
         grid = GridMap2D(100, 100, outOfBoundValue=0)
@@ -48,6 +50,7 @@ class DacMaze(gym.Env):
             self.obstacle_mask[row, column] = True
 
     def reset(self, *, seed=None, options=None):
+        """Reset to (0.5, 0.5) and clear episode-local trajectory state."""
         super().reset(seed=seed)
         coor = self._grid.reset()
         self._elapsed = 0
@@ -56,16 +59,19 @@ class DacMaze(gym.Env):
 
     @classmethod
     def room_at(cls, position):
+        """Map a position to BL=0, BR=1, TL=2, TR=3, or None in a passage."""
         x, y = position
         if cls.WALL_LEFT <= x <= cls.WALL_RIGHT or cls.WALL_LEFT <= y <= cls.WALL_RIGHT:
             return None
         return int(x > cls.WALL_RIGHT) + 2 * int(y > cls.WALL_RIGHT)
 
     def _advance(self, action):
+        """Return (next_position, reward, terminated) from the legacy collision solver."""
         coor, reward, terminated, _ = self._grid.step(BlockCoorDelta(action[0], action[1]))
         return np.array([coor.x, coor.y], dtype=np.float64), reward, terminated
 
     def step(self, action):
+        """Advance one displacement and report episode and doorway-crossing metadata."""
         action = np.asarray(action, dtype=np.float64)
         if action.shape != (2,) or not np.isfinite(action).all() or (np.abs(action) > 1).any():
             raise ValueError("Expected two finite action components in [-1, 1]")
@@ -104,6 +110,7 @@ class DacHalfMaze(gym.Env):
                  (85.0, 100.0, 48.0, 50.0))
 
     def __init__(self, *, door_drift=False, episode_length=1000, drift_steps=(100000, 200000)):
+        """Build the two-room environment used by the AES comparison."""
         super().__init__()
         if episode_length < 1:
             raise ValueError("episode_length must be positive")
@@ -125,6 +132,7 @@ class DacHalfMaze(gym.Env):
         self._last_room = 0
 
     def reset(self, *, seed=None, options=None):
+        """Reset the two-room agent to (0.5, 0.5) and clear its episode counters."""
         super().reset(seed=seed)
         self._elapsed = 0
         self._position[:] = (0.5, 0.5)
@@ -149,6 +157,7 @@ class DacHalfMaze(gym.Env):
         return True
 
     def step(self, action):
+        """Advance once and report whether the current doorway was crossed."""
         action = np.asarray(action, dtype=np.float64)
         if action.shape != (2,) or not np.isfinite(action).all() or (np.abs(action) > 1).any():
             raise ValueError("Expected two finite action components in [-1, 1]")

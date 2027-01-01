@@ -2,5 +2,5 @@ defaults:
   - maze_custom_v4
   - _self_
 
-_target_: dac_aes.environments.MazeCustomV5
+_target_: dac_aes.environments.maze_custom_v5.MazeCustomV5
 episode_length: 5000

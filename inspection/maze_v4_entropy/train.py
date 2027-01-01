@@ -13,7 +13,7 @@ from omegaconf import OmegaConf
 
 from dac_aes.coverage import Coverage
 from dac_aes.replay import ReplayBuffer
-from dac_aes.tracking import ARTIFACT_TYPE, log_metrics, start_run
+from dac_aes.tracking import ARTIFACT_TYPE, log_metrics, start_run, source_metadata
 from dac_aes.visits import record_visits
 
 from .agent import EntropyInspectionAgent
@@ -25,17 +25,20 @@ PLAN = ROOT / "configs/inspection/maze_v4_entropy/runs.yaml"
 
 
 def source_hashes():
+    """Hash the algorithm, inspection and plan files used by this branch."""
     paths = [*sorted((ROOT / "dac_aes").rglob("*.py")),
              *sorted(Path(__file__).parent.glob("*.py")), PLAN]
     return {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
 
 
 def experiment_setup(cfg):
+    """Extract environment, training and seed fields for warmup compatibility checks."""
     resolved = OmegaConf.to_container(cfg, resolve=True)
     return {name: resolved[name] for name in ("env", "training", "seed")}
 
 
 def load_config(branch, wandb_mode="disabled"):
+    """Compose an entropy-ablation branch and attach its inspection settings."""
     plan = OmegaConf.load(PLAN)
     selected = plan.runs[branch]
     with initialize_config_dir(version_base="1.3", config_dir=str(ROOT / "configs")):
@@ -59,6 +62,7 @@ def load_config(branch, wandb_mode="disabled"):
 
 
 def make_agent(cfg, env):
+    """Build the CUDA refined-DAC agent with the selected entropy terms."""
     training = OmegaConf.merge(OmegaConf.to_container(cfg.training, resolve=True),
                               {"observation_dim": 2, "action_dim": 2})
     agent = EntropyInspectionAgent(training, torch.device("cuda"),
@@ -70,16 +74,19 @@ def make_agent(cfg, env):
 
 
 def make_replay(cfg, env):
+    """Allocate a float64 replay buffer retaining collection-time phase IDs."""
     return ReplayBuffer(cfg.training.buffer_size, cfg.seed, torch.device("cuda"),
                         coordinate_dtype=env.coordinate_dtype, store_action_phase=True)
 
 
 def rng_state():
+    """Capture Python, NumPy, CPU and CUDA random-generator states."""
     return {"python": random.getstate(), "numpy": np.random.get_state(),
             "torch": torch.get_rng_state(), "cuda": torch.cuda.get_rng_state_all()}
 
 
 def restore_rng(state):
+    """Restore all random generators before continuing an inspection branch."""
     random.setstate(state["python"])
     np.random.set_state(state["numpy"])
     torch.set_rng_state(state["torch"])
@@ -87,6 +94,7 @@ def restore_rng(state):
 
 
 def transition(env, agent, replay, coverage, state, step, counters, events, episodes, warmup=False):
+    """Collect and log one transition, handling reward and timeout resets."""
     state, phase = env.prepare_step()
     agent.set_action_phase(phase)
     action = agent.process_action(state, env.action_space.sample()) if warmup else agent.action(state)
@@ -115,6 +123,7 @@ def transition(env, agent, replay, coverage, state, step, counters, events, epis
 
 
 def shared_warmup(cfg):
+    """Collect one warmup trajectory and save identical initial states for all branches."""
     random.seed(cfg.seed)
     np.random.seed(cfg.seed)
     torch.manual_seed(cfg.seed)
@@ -148,10 +157,12 @@ def shared_warmup(cfg):
 
 
 def write_row(stream, row):
+    """Append one finite JSONL diagnostic record."""
     stream.write(json.dumps(row, allow_nan=False) + "\n")
 
 
 def run_branch(branch, common, wandb_mode):
+    """Restore shared warmup and train one branch with isolated diagnostics."""
     cfg, plan = load_config(branch, wandb_mode)
     output = ROOT / cfg.output_dir / cfg.wandb_cfg.run_name
     output.mkdir(parents=True, exist_ok=False)
@@ -193,6 +204,7 @@ def run_branch(branch, common, wandb_mode):
                 run.define_metric("env_step")
                 for prefix in ("train", "exploration", "inspection"):
                     run.define_metric(f"{prefix}/*", step_metric="env_step")
+            metadata["source"] = source_metadata()
             (output / "run.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
             visits[:len(common["visits"])] = common["visits"]
             for row in common["events"]:
@@ -203,8 +215,7 @@ def run_branch(branch, common, wandb_mode):
                    "total_reward": counters["total_reward"], "completed_episodes": counters["completed_episodes"],
                    "temperature": agent.temperature}
             write_row(metrics, row)
-            if run is not None:
-                log_metrics(run, row)
+            log_metrics(run, row)
             restore_rng(common["rng"])
             torch.save({"agent": common["agent"], "shared_warmup_sha256": common["signature"],
                         "state": state, "replay": common["arrays"], "replay_rng": common["replay_rng"],
@@ -231,8 +242,7 @@ def run_branch(branch, common, wandb_mode):
                     write_row(metrics, row)
                     for stream in (metrics, diagnostics, update_log, episode_log, event_log, visits):
                         stream.flush()
-                    if run is not None:
-                        log_metrics(run, row)
+                    log_metrics(run, row)
                     print(f"{branch}: step={step} cells={row['visited_cells']} reward={counters['total_reward']:g}", flush=True)
                 if step in plan.checkpoints:
                     coverage.snapshot(output / f"visits_{step:06d}.npz")
@@ -261,6 +271,7 @@ def run_branch(branch, common, wandb_mode):
 
 
 def main():
+    """Run selected ablation branches after preparing or loading their shared warmup."""
     parser = argparse.ArgumentParser(description="Four isolated entropy inspections, Maze v4 steady seed 43")
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--all", action="store_true")

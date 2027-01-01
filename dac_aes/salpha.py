@@ -1,9 +1,3 @@
-# Copyright (c) 2023 OMRON SINIC X Corporation
-# Author: Shuwa Miura, Kazumi Kasaura
-# Source: omron-sinicx/action-constrained-RL-benchmark, alpha_distribution.py
-# Commit: c6c09f8c22740c40b573f7e04afd37288cb0b31e
-# License: ../licenses/SAlpha-MIT.txt
-
 import numpy as np
 import torch as th
 from torch.special import erfc
@@ -16,9 +10,9 @@ lgsqrt2pi = np.log(sqrt2pi)
 lg2sqrtpi = np.log(2*sqrtpi)
 
 LOG_STD_MAX = 2
-# LOG_PROB_MAX = 1e6
 
 def _radial_gaussian_2d(means, log_std, centers, direction, radius, log_radius, epsilon):
+    """Return the log radial integral of a diagonal 2D Gaussian beyond a boundary."""
     scaled = direction / log_std.exp() / sqrt2
     scale = th.hypot(scaled[:, 0], scaled[:, 1])
     normal = scaled / scale[:, None]
@@ -54,6 +48,7 @@ def _radial_gaussian_2d(means, log_std, centers, direction, radius, log_radius, 
 
 def radial_integral_gaussian(means, log_std, centers, v, epsilon:float = 1e-300,
                              *, direction=None, radius=None, log_radius=None):
+    """Evaluate the radial Gaussian log-integral beyond a boundary in the supplied direction."""
     # calculate integration of gaussian distribution
     
     dtp=means.dtype

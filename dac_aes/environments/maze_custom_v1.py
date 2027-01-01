@@ -10,6 +10,7 @@ class MazeCustomV1(DacMaze):
 
     def __init__(self, *, episode_length=1000, door_drift=False, target_mode="fixed",
                  drift_steps=(50000, 100000), fixed_targets=((25, 25), (75, 25), (25, 75))):
+        """Configure three targets, episode resets and the A-B-A door schedule."""
         if episode_length is not None and episode_length < 1:
             raise ValueError("episode_length must be positive")
         if target_mode not in ("fixed", "episode"):
@@ -40,12 +41,15 @@ class MazeCustomV1(DacMaze):
         self._target_seed = 0
 
     def _apply_phase(self, phase):
+        """Rebuild the grid using the selected door layout."""
         self._set_grid(self.DOOR_LAYOUTS[phase])
 
     def _door_info(self):
+        """Return the current door openings in serializable form."""
         return [list(pair) for pair in self.DOOR_LAYOUTS[self.phase]]
 
     def reset(self, *, seed=None, options=None):
+        """Reset to start and select targets and layout for the new episode."""
         if seed is not None:
             self._target_seed = int(seed)
             self.steps = 0
@@ -71,6 +75,7 @@ class MazeCustomV1(DacMaze):
         return state, info
 
     def step(self, action):
+        """Advance once; reward entry into a target cell, not time spent inside it."""
         previous = self._grid.agentCurrentLoc
         previous_cell = np.clip(np.floor([previous.x, previous.y]).astype(int), 0, 99)
         state, _, terminated, truncated, info = super().step(action)

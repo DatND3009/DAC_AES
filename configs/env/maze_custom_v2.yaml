@@ -1,4 +1,4 @@
-_target_: dac_aes.environments.MazeCustomV2
+_target_: dac_aes.environments.maze_custom_v2.MazeCustomV2
 episode_length: 1000
 door_drift: ${mode.door_drift}
 target_mode: ${mode.target_mode}

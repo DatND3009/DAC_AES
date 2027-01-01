@@ -2,12 +2,13 @@ import math
 
 import torch
 
-from dac_aes.agents import DACRefine, optimize_all, soft_update
+from dac_aes.algorithms.dac import DACRefine, optimize_all, soft_update
 
 
 class EntropyInspectionAgent(DACRefine):
     def __init__(self, config, device, actor_entropy, value_entropy,
                  mix_weight=0.5, temperature=1.0, ratio_epsilon=1e-6):
+        """Select actor/value entropy formulas while retaining the DAC learning machinery."""
         super().__init__(config, device, mix_weight, temperature,
                          ratio_epsilon=ratio_epsilon)
         if actor_entropy not in ("dac", "policy") or value_entropy not in ("mixture", "policy"):
@@ -17,6 +18,7 @@ class EntropyInspectionAgent(DACRefine):
         self.gradient_metrics = {}
 
     def losses_for_batch(self, batch, capture=False):
+        """Build Q, actor, V and R losses plus optional probes for the selected entropy intervention."""
         state, action, reward, next_state, done = batch
         with torch.no_grad():
             target = self.scaled_reward(reward) + (1 - done) * self.config.gamma * self.value_target(next_state)
@@ -68,6 +70,7 @@ class EntropyInspectionAgent(DACRefine):
         }
 
     def measure_gradients(self, terms):
+        """Measure actor Q, policy-entropy and ratio gradients without optimizer steps."""
         parameters = tuple(self.actor.parameters())
         gradients = {}
         for name in ("actor_q", "actor_pi", "actor_ratio"):
@@ -82,6 +85,7 @@ class EntropyInspectionAgent(DACRefine):
         self.gradient_metrics = result
 
     def update(self, batch, step, inspect=False):
+        """Update with replayed layouts and optionally retain gradient probes."""
         with self.actor.processor.context(batch[5].squeeze(-1).long()):
             terms = self.losses_for_batch(batch[:5], capture=inspect)
             if inspect:
@@ -92,13 +96,16 @@ class EntropyInspectionAgent(DACRefine):
         self.losses = {name: value.detach() for name, value in terms.items()}
 
     def metrics(self):
+        """Return standard DAC metrics and the most recent gradient diagnostics."""
         return {**super().metrics(), **self.gradient_metrics}
 
     def checkpoint(self):
+        """Export module and optimizer states for shared-warmup branch comparisons."""
         modules = ("actor", "q1", "q2", "value", "value_target", "ratio")
         optimizers = ("actor_opt", "q_opt", "value_opt", "ratio_opt")
         return {name: getattr(self, name).state_dict() for name in (*modules, *optimizers)}
 
     def restore(self, checkpoint):
+        """Load module and optimizer states from a shared inspection checkpoint."""
         for name, state in checkpoint.items():
             getattr(self, name).load_state_dict(state)

@@ -1,6 +1,6 @@
 name: dac
 agent:
-  _target_: dac_aes.agents.DAC
+  _target_: dac_aes.algorithms.dac.DAC
   config: ${training}
   mix_weight: 0.5
   temperature: 1.0

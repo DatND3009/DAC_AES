@@ -4,11 +4,13 @@ import torch
 
 
 def values(tensor):
+    """Convert detached tensors to JSON-safe lists without changing training tensors."""
     return tensor.detach().cpu().tolist()
 
 
 class Diagnostics:
     def __init__(self, settings, agent):
+        """Create an independent probe RNG and store anchor positions and sample count."""
         self.agent = agent
         self.settings = settings
         self.generator = torch.Generator(device=agent.device).manual_seed(int(settings.seed))
@@ -20,6 +22,7 @@ class Diagnostics:
         self.actions = torch.cat((directions * .25, directions * .85))
 
     def record(self, state, step, replay):
+        """Measure policy, Q and ratio terms using the dedicated diagnostic generator."""
         agent, actor = self.agent, self.agent.actor
         current = torch.as_tensor(state, dtype=torch.float64, device=agent.device).reshape(1, 2)
         states = torch.cat((current, self.anchors))

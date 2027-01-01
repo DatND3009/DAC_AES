@@ -11,7 +11,7 @@ from omegaconf import OmegaConf
 
 from dac_aes.coverage import Coverage
 from dac_aes.replay import ReplayBuffer
-from dac_aes.tracking import ARTIFACT_TYPE, log_metrics, start_run
+from dac_aes.tracking import ARTIFACT_TYPE, log_metrics, start_run, source_metadata
 from dac_aes.visits import record_visits
 
 from .action_inspection import ActionInspection
@@ -22,6 +22,7 @@ PLAN = ROOT / "configs" / "inspection" / "maze_v3_refine" / "runs.yaml"
 
 
 def load_run(run_id, wandb_mode):
+    """Compose a named inspection with its trace windows and reference run."""
     plan = OmegaConf.load(PLAN)
     run = plan.runs[run_id]
     profile = plan.profiles[run.profile]
@@ -38,10 +39,12 @@ def load_run(run_id, wandb_mode):
 
 
 def write_row(stream, row):
+    """Append one finite JSONL diagnostic record."""
     stream.write(json.dumps(row, allow_nan=False) + "\n")
 
 
 def run_inspection(cfg, trace, reference, output, run):
+    """Train one inspection while recording selected action probes and visit history."""
     training = cfg.training
     if not torch.cuda.is_available():
         raise RuntimeError("Maze v3 refine inspection requires CUDA, like the reference runs")
@@ -82,6 +85,7 @@ def run_inspection(cfg, trace, reference, output, run):
             run.define_metric("env_step")
             run.define_metric("train/*", step_metric="env_step")
             run.define_metric("exploration/*", step_metric="env_step")
+        metadata["source"] = source_metadata()
         (output / "run.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
 
         total_reward = 0.0
@@ -139,8 +143,7 @@ def run_inspection(cfg, trace, reference, output, run):
                     write_row(metrics, row)
                     for stream in (metrics, episodes, events, diagnostics, visits):
                         stream.flush()
-                    if run is not None:
-                        log_metrics(run, row)
+                    log_metrics(run, row)
                     print(f"step={step} cells={row['visited_cells']} reward={total_reward:g}", flush=True)
                 if step in snapshots:
                     coverage.snapshot(output / f"visits_{step:06d}.npz")
@@ -155,6 +158,7 @@ def run_inspection(cfg, trace, reference, output, run):
 
 
 def main():
+    """Run one named inspection with the requested W&B mode."""
     parser = argparse.ArgumentParser(description="Run one Maze v3 refine inspection session")
     parser.add_argument("run_id", choices=list(OmegaConf.load(PLAN).runs))
     parser.add_argument("--wandb", choices=("disabled", "offline", "online"), default="disabled")
