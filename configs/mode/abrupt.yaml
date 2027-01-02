@@ -1,0 +1,4 @@
+name: abrupt
+door_drift: false
+target_mode: fixed
+action_noise_mode: abrupt

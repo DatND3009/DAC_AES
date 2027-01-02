@@ -1,0 +1,9 @@
+defaults:
+  - custom_v6
+  - override env: maze_custom_v7
+  - override mode: abrupt
+  - _self_
+
+output_dir: results/maze_custom_v7/reset_${env.episode_length}
+wandb_cfg:
+  group: maze_custom_v7_reset_${env.episode_length}_${mode.name}

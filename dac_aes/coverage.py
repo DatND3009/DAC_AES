@@ -5,6 +5,7 @@ class Coverage:
     def __init__(self, env, total_steps):
         """Initialize cumulative and per-phase occupancy counters for grid environments."""
         self.enabled = hasattr(env, "WIDTH") and hasattr(env, "HEIGHT")
+        self.diagnostics = getattr(env, "diagnostics", None)
         self.phase_starts = [0]
         self.dynamic_phases = getattr(env, "dynamic_drift_schedule", False)
         if getattr(env, "door_drift", False) and not self.dynamic_phases:
@@ -37,10 +38,13 @@ class Coverage:
         if not self.enabled:
             return {}
         phase = int(info["phase"]) if "phase" in info else "ABC".index(info.get("door", "A"))
-        return {"door": info.get("door", str(phase)), "phase": phase,
+        result = {"door": info.get("door", str(phase)), "phase": phase,
                 "visited_cells": int(np.count_nonzero(self.counts)),
                 "phase_cells": int(np.count_nonzero(self.phases[phase])),
                 "first_crossing_steps": self.first_crossing[phase]}
+        if self.diagnostics is not None:
+            result.update(self.diagnostics())
+        return result
 
     def snapshot(self, path):
         """Save cumulative and per-phase visit counts to a compressed NPZ."""

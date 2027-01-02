@@ -445,6 +445,8 @@ def train_environment(cfg, output, run):
             'log_prob':'tanh_change_of_variables','replay_action':'tanh',
             'loss_action':'tanh','execution':'original_gridmap_try_move',
             'coordinate_dtype':'float64'}
+    if hasattr(env, "action_processing_metadata"):
+        metadata["action_processing"] = env.action_processing_metadata()
     if run is not None:
         metadata["wandb_run_id"] = run.id
     metadata["source"] = source_metadata()

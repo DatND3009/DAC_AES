@@ -1,0 +1,12 @@
+defaults:
+  - maze_custom_v6
+  - _self_
+
+_target_: dac_aes.environments.maze_custom_v7.MazeCustomV7
+protocol_revision: 1
+episode_length: 1000
+door_drift: false
+noise_mode: ${mode.action_noise_mode}
+noise_min: 0.0
+noise_max: 0.2
+noise_period: 5000
